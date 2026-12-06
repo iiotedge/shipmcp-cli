@@ -1,15 +1,16 @@
 {
-  "name": "shipmcp",
+  "name": "shipmcp-cli",
   "version": "0.1.0",
   "description": "Audit MCP servers for production readiness, generate multi-client configs, and scaffold MIT stdio starters.",
   "license": "MIT",
   "homepage": "https://shipmcp.org",
   "repository": {
     "type": "git",
-    "url": "https://github.com/iiotedge/shipmcp-cli.git"
+    "url": "git+https://github.com/iiotedge/shipmcp-cli.git"
   },
   "type": "module",
   "bin": {
+    "shipmcp-cli": "dist/bin.js",
     "shipmcp": "dist/bin.js"
   },
   "exports": {

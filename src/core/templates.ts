@@ -108,7 +108,7 @@ Minimal MIT-licensed \`stdio\` MCP server scaffolded with [\`shipmcp\`](https://
 \`\`\`bash
 npm install
 npm run build
-npx shipmcp doctor
+npx shipmcp-cli doctor
 \`\`\`
 
 ## Upgrade to Commercial Remote MCP

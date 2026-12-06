@@ -11,13 +11,13 @@
 
 ```bash
 # 1. Audit any MCP project or client config (0–100 score)
-npx shipmcp doctor
+npx shipmcp-cli doctor
 
 # 2. Generate MCP config for Cursor, Claude Desktop, Claude Code, VS Code, or Antigravity
-npx shipmcp config --client cursor --transport http --name my-mcp --url https://my-mcp.fly.dev/mcp
+npx shipmcp-cli config --client cursor --transport http --name my-mcp --url https://my-mcp.fly.dev/mcp
 
 # 3. Scaffold a minimal MIT stdio MCP server
-npx shipmcp init my-mcp-server
+npx shipmcp-cli init my-mcp-server
 ```
 
 ---
