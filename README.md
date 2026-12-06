@@ -1,0 +1,75 @@
+# `@shipmcp/cli`
+
+> Audit MCP servers for production readiness, generate multi-client MCP configs, and scaffold MIT-licensed TypeScript starters in under a second. Zero external runtime dependencies.
+
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](./LICENSE)
+[![Node.js](https://img.shields.io/badge/node-%3E%3D24.0.0-brightgreen.svg)](https://nodejs.org)
+
+---
+
+## Quick Start
+
+```bash
+# 1. Audit any MCP project or client config (0–100 score)
+npx @shipmcp/cli doctor
+
+# 2. Generate MCP config for Cursor, Claude Desktop, Claude Code, VS Code, or Antigravity
+npx @shipmcp/cli config --client cursor --transport http --name my-mcp --url https://my-mcp.fly.dev/mcp
+
+# 3. Scaffold a minimal MIT stdio MCP server
+npx @shipmcp/cli init my-mcp-server
+```
+
+---
+
+## Commands
+
+### `shipmcp doctor [targetDir] [--config <path>] [--json]`
+
+Scans your MCP server codebase and client configurations across 6 production-readiness pillars:
+
+1. **Transport & Healthcheck:** Checks for `StreamableHTTPServerTransport` + `/healthz` vs `StdioServerTransport`-only.
+2. **Secret Hygiene:** Scans `.ts`, `.js`, `.json`, and un-ignored `.env` files for hardcoded `sk_`, `polar_`, `ghp_`, and `Bearer` tokens, and ensures `.gitignore` covers `.env`.
+3. **Auth & Monetization:** Verifies authentication / license middleware on remote HTTP endpoints.
+4. **Rate Limiting & Timeouts:** Checks for sliding-window rate limiting and `AbortSignal.timeout` / `AbortController` on outbound `fetch` or `axios` calls.
+5. **SSRF & SQL Safety:** Flags unguarded dynamic `fetch(url)` (missing private-IP/DNS validation) and raw `.query(sql)` without read-only guards.
+6. **Client Config Validation:** Validates JSON syntax, warns on relative command paths (`./...`), non-TLS remote `http://` URLs, and plaintext secrets inside `env`.
+
+- **Exit code `0`**: Zero `FAIL` findings (CI-friendly with `--json`).
+- **Exit code `1`**: One or more `FAIL` findings.
+
+### `shipmcp config --client <target> --transport <stdio|http> [options]`
+
+Generates clean JSON or safely merges (`--write` with `.bak` backup) for:
+
+- `claude-desktop`
+- `claude-code` (`.mcp.json` + prints `claude mcp add` CLI command)
+- `cursor` (`.cursor/mcp.json`)
+- `vscode` (`.vscode/mcp.json` using `"servers"` schema)
+- `antigravity` (`~/.gemini/antigravity/mcp_config.json`)
+
+Options: `--name <srv>`, `--url <url>`, `--cmd <cmd>`, `--write`, `--out <path>`.
+
+### `shipmcp init [dir] [--name <srv>] [--force]`
+
+Scaffolds a minimal MIT-licensed TypeScript `stdio` MCP starter (`package.json`, `tsconfig.json`, `src/index.ts` with a Zod-validated `ping` tool, `.gitignore`, `README.md`).
+
+---
+
+## Need Production Monetization & Security Out of the Box?
+
+**ShipMCP Pro** turns a local MCP prototype into a monetized, cloud-ready SaaS or agency deliverable in 30 minutes instead of 30 hours:
+
+- Dual transport (`StdioServerTransport` + remote `StreamableHTTPServerTransport` + `/healthz`)
+- Drop-in **Polar.sh** license key validation, TTL cache, grace window, and usage metering
+- Sliding-window rate limiter + structured JSON audit logger with automatic secret redaction
+- Hardened SSRF proxy (DNS/IPv4/IPv6/redirect guards) + read-only SQL guard
+- 3 plug-and-play tool packs + `Dockerfile`, `fly.toml`, `railway.toml` + `Agent-Rules-Pack`
+
+Learn more at **[https://shipmcp.org/#pricing](https://shipmcp.org/#pricing)**.
+
+---
+
+## License
+
+MIT — see [LICENSE](./LICENSE).

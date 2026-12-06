@@ -1,0 +1,77 @@
+import type { AuditFinding, AuditReport, CheckSeverity } from '../core/auditors.js';
+
+function useColor(): boolean {
+  if (process.env['NO_COLOR'] !== undefined) return false;
+  if (process.env['FORCE_COLOR'] === '1') return true;
+  return Boolean(process.stdout.isTTY);
+}
+
+const ANSI = {
+  reset: '\x1b[0m',
+  bold: '\x1b[1m',
+  dim: '\x1b[2m',
+  green: '\x1b[32m',
+  yellow: '\x1b[33m',
+  red: '\x1b[31m',
+  cyan: '\x1b[36m',
+} as const;
+
+function paint(text: string, code: string, enabled: boolean): string {
+  return enabled ? `${code}${text}${ANSI.reset}` : text;
+}
+
+function formatBadge(severity: CheckSeverity, color: boolean): string {
+  switch (severity) {
+    case 'PASS':
+      return paint('[PASS]', ANSI.green, color);
+    case 'WARN':
+      return paint('[WARN]', ANSI.yellow, color);
+    case 'FAIL':
+      return paint('[FAIL]', ANSI.red, color);
+  }
+}
+
+export function formatDoctorReport(report: AuditReport, asJson: boolean): string {
+  if (asJson) {
+    return `${JSON.stringify(report, null, 2)}\n`;
+  }
+
+  const color = useColor();
+  const lines: string[] = [];
+
+  lines.push('');
+  lines.push(paint('ShipMCP Doctor — Production Readiness Audit', ANSI.bold, color));
+  lines.push(paint(`Target: ${report.targetDir}`, ANSI.dim, color));
+  lines.push('');
+
+  const scoreColor =
+    report.score >= 85 ? ANSI.green : report.score >= 60 ? ANSI.yellow : ANSI.red;
+  lines.push(
+    `Score: ${paint(`${report.score}/100`, `${ANSI.bold}${scoreColor}`, color)}  ` +
+      `(${report.summary.pass} pass, ${report.summary.warn} warn, ${report.summary.fail} fail)`,
+  );
+  lines.push('');
+
+  for (const finding of report.findings) {
+    lines.push(formatFindingLine(finding, color));
+    if (finding.remediation && finding.severity !== 'PASS') {
+      lines.push(paint(`         Fix: ${finding.remediation}`, ANSI.dim, color));
+    }
+  }
+
+  if (report.proTip) {
+    lines.push('');
+    lines.push(paint(`Tip: ${report.proTip}`, ANSI.cyan, color));
+  }
+
+  lines.push('');
+  return `${lines.join('\n')}\n`;
+}
+
+function formatFindingLine(finding: AuditFinding, color: boolean): string {
+  const badge = formatBadge(finding.severity, color);
+  const location = finding.file
+    ? ` (${finding.file}${finding.line ? `:${finding.line}` : ''})`
+    : '';
+  return `${badge} ${paint(finding.title, ANSI.bold, color)}${location} — ${finding.message}`;
+}

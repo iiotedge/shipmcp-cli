@@ -1,0 +1,78 @@
+#!/usr/bin/env node
+import * as fs from 'node:fs';
+import { pathToFileURL } from 'node:url';
+import { runConfigCommand } from './commands/config.js';
+import { runDoctorCommand } from './commands/doctor.js';
+import { runInitCommand } from './commands/init.js';
+
+function getCliVersion(): string {
+  try {
+    const pkgUrl = new URL('../package.json', import.meta.url);
+    const raw = fs.readFileSync(pkgUrl, 'utf8');
+    const parsed = JSON.parse(raw) as { version?: string };
+    return parsed.version ?? '0.1.0';
+  } catch {
+    return '0.1.0';
+  }
+}
+
+function printUsage(): void {
+  process.stdout.write(
+    [
+      `@shipmcp/cli v${getCliVersion()} — Ship & audit production-ready MCP servers`,
+      '',
+      'Usage:',
+      '  shipmcp doctor [targetDir] [--config <path>] [--json]',
+      '  shipmcp config --client <claude-desktop|claude-code|cursor|vscode|antigravity> --transport <stdio|http> [--name <srv>] [--url <url>] [--cmd <cmd>] [--write]',
+      '  shipmcp init [dir] [--name <srv>]',
+      '',
+      'Global options:',
+      '  -h, --help      Show help',
+      '  -v, --version   Show version',
+      '',
+      'Docs & ShipMCP Pro: https://shipmcp.org',
+      '',
+    ].join('\n'),
+  );
+}
+
+export function main(argv: string[] = process.argv.slice(2)): number {
+  const [command, ...rest] = argv;
+
+  if (!command || command === '--help' || command === '-h') {
+    printUsage();
+    return 0;
+  }
+
+  if (command === '--version' || command === '-v') {
+    process.stdout.write(`${getCliVersion()}\n`);
+    return 0;
+  }
+
+  try {
+    switch (command) {
+      case 'doctor':
+        return runDoctorCommand(rest);
+      case 'config':
+        return runConfigCommand(rest);
+      case 'init':
+        return runInitCommand(rest);
+      default:
+        process.stderr.write(`Unknown command: "${command}"\n\n`);
+        printUsage();
+        return 1;
+    }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    process.stderr.write(`Error: ${message}\n`);
+    return 1;
+  }
+}
+
+const isEntrypoint =
+  process.argv[1] !== undefined &&
+  import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href;
+
+if (isEntrypoint) {
+  process.exitCode = main();
+}

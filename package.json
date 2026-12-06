@@ -1,0 +1,50 @@
+{
+  "name": "@shipmcp/cli",
+  "version": "0.1.0",
+  "description": "Audit MCP servers for production readiness, generate multi-client configs, and scaffold MIT stdio starters.",
+  "license": "MIT",
+  "homepage": "https://shipmcp.org",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/iiotedge/shipmcp-cli.git"
+  },
+  "type": "module",
+  "bin": {
+    "shipmcp": "dist/bin.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/core/auditors.d.ts",
+      "default": "./dist/core/auditors.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run build && node --test test/*.test.ts",
+    "clean": "rm -rf dist"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "cli",
+    "security",
+    "audit",
+    "claude",
+    "cursor",
+    "vscode",
+    "antigravity"
+  ],
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.8.3"
+  }
+}

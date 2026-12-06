@@ -1,0 +1,154 @@
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { parseArgs } from 'node:util';
+import {
+  runAudit,
+  type AuditReport,
+  type ConfigInput,
+  type ProjectFile,
+} from '../core/auditors.js';
+import { formatDoctorReport } from '../utils/output.js';
+
+const IGNORED_DIRS = new Set([
+  'node_modules',
+  '.git',
+  'dist',
+  'build',
+  'coverage',
+  '.next',
+  '.turbo',
+]);
+
+const MAX_FILE_BYTES = 512 * 1024;
+
+const KNOWN_CONFIG_REL_PATHS = [
+  '.mcp.json',
+  'mcp.json',
+  path.join('.cursor', 'mcp.json'),
+  path.join('.vscode', 'mcp.json'),
+  'claude_desktop_config.json',
+];
+
+function collectProjectFiles(rootDir: string): ProjectFile[] {
+  const results: ProjectFile[] = [];
+
+  function walk(currentDir: string): void {
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(currentDir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+
+    for (const entry of entries) {
+      if (entry.isDirectory()) {
+        if (IGNORED_DIRS.has(entry.name)) continue;
+        walk(path.join(currentDir, entry.name));
+        continue;
+      }
+
+      if (!entry.isFile()) continue;
+
+      const fullPath = path.join(currentDir, entry.name);
+      const relPath = path.relative(rootDir, fullPath).replace(/\\/g, '/');
+
+      try {
+        const stat = fs.statSync(fullPath);
+        if (stat.size > MAX_FILE_BYTES) continue;
+        const content = fs.readFileSync(fullPath, 'utf8');
+        results.push({ path: relPath, content });
+      } catch {
+        // Ignore unreadable binary/permission-restricted files
+      }
+    }
+  }
+
+  walk(rootDir);
+  return results;
+}
+
+export function executeDoctor(
+  targetDir: string,
+  options: { configPath?: string; cwd?: string } = {},
+): AuditReport {
+  const cwd = options.cwd ?? process.cwd();
+  const resolvedDir = path.resolve(cwd, targetDir);
+
+  if (!fs.existsSync(resolvedDir)) {
+    throw new Error(`Target directory does not exist: ${resolvedDir}`);
+  }
+
+  const files = collectProjectFiles(resolvedDir);
+  const configs: ConfigInput[] = [];
+  const seenConfigPaths = new Set<string>();
+
+  for (const relCfg of KNOWN_CONFIG_REL_PATHS) {
+    const absCfg = path.join(resolvedDir, relCfg);
+    if (fs.existsSync(absCfg) && fs.statSync(absCfg).isFile()) {
+      seenConfigPaths.add(path.resolve(absCfg));
+      configs.push({
+        path: relCfg.replace(/\\/g, '/'),
+        content: fs.readFileSync(absCfg, 'utf8'),
+      });
+    }
+  }
+
+  if (options.configPath) {
+    const absExplicit = path.resolve(cwd, options.configPath);
+    if (!fs.existsSync(absExplicit)) {
+      configs.push({
+        path: options.configPath,
+        content: '{ invalid-missing-file',
+      });
+    } else if (!seenConfigPaths.has(absExplicit)) {
+      configs.push({
+        path: options.configPath,
+        content: fs.readFileSync(absExplicit, 'utf8'),
+      });
+    }
+  }
+
+  return runAudit({
+    targetDir: resolvedDir,
+    files,
+    configs,
+  });
+}
+
+export function runDoctorCommand(argv: string[]): number {
+  const { values, positionals } = parseArgs({
+    args: argv,
+    allowPositionals: true,
+    strict: true,
+    options: {
+      config: { type: 'string' },
+      json: { type: 'boolean', default: false },
+      help: { type: 'boolean', short: 'h', default: false },
+    },
+  });
+
+  if (values.help) {
+    process.stdout.write(
+      [
+        'Usage: shipmcp doctor [targetDir] [--config <path>] [--json]',
+        '',
+        'Audit an MCP server project and client config for production readiness.',
+        '',
+        'Options:',
+        '  --config <path>   Path to a client MCP config JSON file to validate',
+        '  --json            Output machine-readable JSON report',
+        '  -h, --help        Show this help message',
+        '',
+      ].join('\n'),
+    );
+    return 0;
+  }
+
+  const targetDir = positionals[0] ?? '.';
+  const report = executeDoctor(targetDir, {
+    ...(values.config ? { configPath: values.config } : {}),
+  });
+
+  process.stdout.write(formatDoctorReport(report, Boolean(values.json)));
+  return report.summary.fail > 0 ? 1 : 0;
+}
