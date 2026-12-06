@@ -22,7 +22,7 @@ function printUsage(): void {
       `shipmcp v${getCliVersion()} — Ship & audit production-ready MCP servers`,
       '',
       'Usage:',
-      '  shipmcp doctor [targetDir] [--config <path>] [--json]',
+      '  shipmcp doctor [targetDir] [--config <path>] [--probe <url>] [--json]',
       '  shipmcp config --client <claude-desktop|claude-code|cursor|vscode|antigravity> --transport <stdio|http> [--name <srv>] [--url <url>] [--cmd <cmd>] [--write]',
       '  shipmcp init [dir] [--name <srv>]',
       '',
@@ -36,7 +36,7 @@ function printUsage(): void {
   );
 }
 
-export function main(argv: string[] = process.argv.slice(2)): number {
+export async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
   const [command, ...rest] = argv;
 
   if (!command || command === '--help' || command === '-h') {
@@ -52,7 +52,7 @@ export function main(argv: string[] = process.argv.slice(2)): number {
   try {
     switch (command) {
       case 'doctor':
-        return runDoctorCommand(rest);
+        return await runDoctorCommand(rest);
       case 'config':
         return runConfigCommand(rest);
       case 'init':
@@ -74,5 +74,5 @@ const isEntrypoint =
   import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href;
 
 if (isEntrypoint) {
-  process.exitCode = main();
+  process.exitCode = await main();
 }

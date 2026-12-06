@@ -7,6 +7,7 @@ import {
   type ConfigInput,
   type ProjectFile,
 } from '../core/auditors.js';
+import { runRemoteProbe } from '../core/probe.js';
 import { formatDoctorReport } from '../utils/output.js';
 
 const IGNORED_DIRS = new Set([
@@ -115,13 +116,14 @@ export function executeDoctor(
   });
 }
 
-export function runDoctorCommand(argv: string[]): number {
+export async function runDoctorCommand(argv: string[]): Promise<number> {
   const { values, positionals } = parseArgs({
     args: argv,
     allowPositionals: true,
     strict: true,
     options: {
       config: { type: 'string' },
+      probe: { type: 'string' },
       json: { type: 'boolean', default: false },
       help: { type: 'boolean', short: 'h', default: false },
     },
@@ -130,12 +132,13 @@ export function runDoctorCommand(argv: string[]): number {
   if (values.help) {
     process.stdout.write(
       [
-        'Usage: shipmcp doctor [targetDir] [--config <path>] [--json]',
+        'Usage: shipmcp doctor [targetDir] [--config <path>] [--probe <url>] [--json]',
         '',
-        'Audit an MCP server project and client config for production readiness.',
+        'Audit an MCP server project, client config, or live remote MCP endpoint for production readiness.',
         '',
         'Options:',
         '  --config <path>   Path to a client MCP config JSON file to validate',
+        '  --probe <url>     Probe a live remote MCP server URL (e.g. https://mcp.example.com/mcp)',
         '  --json            Output machine-readable JSON report',
         '  -h, --help        Show this help message',
         '',
@@ -144,10 +147,15 @@ export function runDoctorCommand(argv: string[]): number {
     return 0;
   }
 
-  const targetDir = positionals[0] ?? '.';
-  const report = executeDoctor(targetDir, {
-    ...(values.config ? { configPath: values.config } : {}),
-  });
+  let report: AuditReport;
+  if (values.probe !== undefined) {
+    report = await runRemoteProbe(values.probe);
+  } else {
+    const targetDir = positionals[0] ?? '.';
+    report = executeDoctor(targetDir, {
+      ...(values.config ? { configPath: values.config } : {}),
+    });
+  }
 
   process.stdout.write(formatDoctorReport(report, Boolean(values.json)));
   return report.summary.fail > 0 ? 1 : 0;

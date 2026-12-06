@@ -16,6 +16,9 @@
 # 1. Audit any MCP project or client config (0–100 score)
 npx shipmcp-cli doctor
 
+# Or probe a live remote MCP server endpoint
+npx shipmcp-cli doctor --probe https://my-mcp.fly.dev/mcp
+
 # 2. Generate MCP config for Cursor, Claude Desktop, Claude Code, VS Code, or Antigravity
 npx shipmcp-cli config --client cursor --transport http --name my-mcp --url https://my-mcp.fly.dev/mcp
 
@@ -27,7 +30,7 @@ npx shipmcp-cli init my-mcp-server
 
 ## Commands
 
-### `shipmcp doctor [targetDir] [--config <path>] [--json]`
+### `shipmcp doctor [targetDir] [--config <path>] [--probe <url>] [--json]`
 
 Scans your MCP server codebase and client configurations across 6 production-readiness pillars:
 
@@ -37,6 +40,8 @@ Scans your MCP server codebase and client configurations across 6 production-rea
 4. **Rate Limiting & Timeouts:** Checks for sliding-window rate limiting and `AbortSignal.timeout` / `AbortController` on outbound `fetch` or `axios` calls.
 5. **SSRF & SQL Safety:** Flags unguarded dynamic `fetch(url)` (missing private-IP/DNS validation) and raw `.query(sql)` without read-only guards.
 6. **Client Config Validation:** Validates JSON syntax, warns on relative command paths (`./...`), non-TLS remote `http://` URLs, and plaintext secrets inside `env`.
+
+When passed `--probe <url>`, `shipmcp doctor --probe <url> [--json]` runs 6 live remote security & readiness probes against the endpoint (`HTTPS` transport, `/healthz` reachability & `<800ms` latency, unauthenticated `/mcp` gate, invalid token/license rejection, `OPTIONS` CORS origin reflection check, and rate-limit header visibility).
 
 - **Exit code `0`**: Zero `FAIL` findings (CI-friendly with `--json`).
 - **Exit code `1`**: One or more `FAIL` findings.
