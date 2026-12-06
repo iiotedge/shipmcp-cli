@@ -1,5 +1,5 @@
 {
-  "name": "@shipmcp/cli",
+  "name": "shipmcp",
   "version": "0.1.0",
   "description": "Audit MCP servers for production readiness, generate multi-client configs, and scaffold MIT stdio starters.",
   "license": "MIT",

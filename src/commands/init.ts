@@ -93,7 +93,7 @@ export function runInitCommand(argv: string[]): number {
       '',
       'Next steps:',
       `  ${cdHint}npm install && npm run build`,
-      '  npx @shipmcp/cli doctor',
+      '  npx shipmcp doctor',
       '',
       'Need remote Streamable HTTP, Polar.sh license gating, rate limiting,',
       'SSRF/SQL guards, and Fly.io/Railway deploy configs?',

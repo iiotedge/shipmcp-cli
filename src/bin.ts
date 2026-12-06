@@ -19,7 +19,7 @@ function getCliVersion(): string {
 function printUsage(): void {
   process.stdout.write(
     [
-      `@shipmcp/cli v${getCliVersion()} — Ship & audit production-ready MCP servers`,
+      `shipmcp v${getCliVersion()} — Ship & audit production-ready MCP servers`,
       '',
       'Usage:',
       '  shipmcp doctor [targetDir] [--config <path>] [--json]',

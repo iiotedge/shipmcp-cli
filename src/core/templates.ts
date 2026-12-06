@@ -18,7 +18,7 @@ export function createStarterTemplateFiles(rawServerName: string): ScaffoldFile[
   const packageJson = {
     name: serverName,
     version: '0.1.0',
-    description: 'Minimal MIT-licensed stdio MCP server scaffolded with @shipmcp/cli',
+    description: 'Minimal MIT-licensed stdio MCP server scaffolded with shipmcp',
     license: 'MIT',
     type: 'module',
     bin: {
@@ -101,14 +101,14 @@ dist/
 
   const readmeMd = `# ${serverName}
 
-Minimal MIT-licensed \`stdio\` MCP server scaffolded with [\`@shipmcp/cli\`](https://shipmcp.org).
+Minimal MIT-licensed \`stdio\` MCP server scaffolded with [\`shipmcp\`](https://shipmcp.org).
 
 ## Quickstart
 
 \`\`\`bash
 npm install
 npm run build
-npx @shipmcp/cli doctor
+npx shipmcp doctor
 \`\`\`
 
 ## Upgrade to Commercial Remote MCP
