@@ -1,9 +1,12 @@
-# `shipmcp`
+# `shipmcp-cli`
 
 > Audit MCP servers for production readiness, generate multi-client MCP configs, and scaffold MIT-licensed TypeScript starters in under a second. Zero external runtime dependencies.
 
+[![CI](https://github.com/iiotedge/shipmcp-cli/actions/workflows/ci.yml/badge.svg)](https://github.com/iiotedge/shipmcp-cli/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](./LICENSE)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D24.0.0-brightgreen.svg)](https://nodejs.org)
+
+![ShipMCP Live Demo](./assets/shipmcp-demo-x-clip.gif)
 
 ---
 
