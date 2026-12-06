@@ -105,7 +105,7 @@ function isEnvExampleFile(filePath: string): boolean {
   return /^\.env\.(?:example|sample|template|dist)$/i.test(base);
 }
 
-function isEnvFile(filePath: string): boolean {
+export function isEnvFile(filePath: string): boolean {
   const base = filePath.replace(/\\/g, '/').split('/').pop() ?? '';
   return (base === '.env' || base.startsWith('.env.')) && !isEnvExampleFile(filePath);
 }
@@ -116,7 +116,7 @@ function maskSecret(raw: string): string {
   return `${clean.slice(0, 7)}...${clean.slice(-4)}`;
 }
 
-function gitignoreCoversEnv(content: string): boolean {
+export function gitignoreCoversEnv(content: string): boolean {
   const lines = content
     .split(/\r?\n/)
     .map((line) => line.trim())

@@ -7,8 +7,9 @@ import {
   type ConfigInput,
   type ProjectFile,
 } from '../core/auditors.js';
+import { applyDoctorFixes } from '../core/fixer.js';
 import { runRemoteProbe } from '../core/probe.js';
-import { formatDoctorReport } from '../utils/output.js';
+import { formatDoctorFixReport, formatDoctorReport } from '../utils/output.js';
 
 const IGNORED_DIRS = new Set([
   'node_modules',
@@ -124,6 +125,7 @@ export async function runDoctorCommand(argv: string[]): Promise<number> {
     options: {
       config: { type: 'string' },
       probe: { type: 'string' },
+      fix: { type: 'boolean', default: false },
       json: { type: 'boolean', default: false },
       help: { type: 'boolean', short: 'h', default: false },
     },
@@ -132,19 +134,44 @@ export async function runDoctorCommand(argv: string[]): Promise<number> {
   if (values.help) {
     process.stdout.write(
       [
-        'Usage: shipmcp doctor [targetDir] [--config <path>] [--probe <url>] [--json]',
+        'Usage: shipmcp doctor [targetDir] [--config <path>] [--probe <url>] [--fix] [--json]',
         '',
         'Audit an MCP server project, client config, or live remote MCP endpoint for production readiness.',
         '',
         'Options:',
         '  --config <path>   Path to a client MCP config JSON file to validate',
         '  --probe <url>     Probe a live remote MCP server URL (e.g. https://mcp.example.com/mcp)',
+        '  --fix             Apply safe, non-destructive fixes (.gitignore, .env.example, SHIPMCP_REMEDIATION.md)',
         '  --json            Output machine-readable JSON report',
         '  -h, --help        Show this help message',
         '',
       ].join('\n'),
     );
     return 0;
+  }
+
+  if (values.fix && values.probe !== undefined) {
+    throw new Error(
+      'Cannot combine --fix and --probe; --fix only applies to local project directories.',
+    );
+  }
+
+  if (values.fix) {
+    const targetDir = positionals[0] ?? '.';
+    const doctorOptions = values.config ? { configPath: values.config } : {};
+    const reportBefore = executeDoctor(targetDir, doctorOptions);
+    const fixes = applyDoctorFixes(reportBefore.targetDir, reportBefore);
+    const reportAfter = executeDoctor(targetDir, doctorOptions);
+
+    if (values.json) {
+      process.stdout.write(
+        `${JSON.stringify({ before: reportBefore, fixes, after: reportAfter }, null, 2)}\n`,
+      );
+    } else {
+      process.stdout.write(formatDoctorFixReport(reportBefore, fixes, reportAfter));
+    }
+
+    return reportAfter.summary.fail > 0 ? 1 : 0;
   }
 
   let report: AuditReport;

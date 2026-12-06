@@ -10,9 +10,9 @@ function getCliVersion(): string {
     const pkgUrl = new URL('../package.json', import.meta.url);
     const raw = fs.readFileSync(pkgUrl, 'utf8');
     const parsed = JSON.parse(raw) as { version?: string };
-    return parsed.version ?? '0.1.0';
+    return parsed.version ?? '0.3.0';
   } catch {
-    return '0.1.0';
+    return '0.3.0';
   }
 }
 
@@ -22,7 +22,7 @@ function printUsage(): void {
       `shipmcp v${getCliVersion()} — Ship & audit production-ready MCP servers`,
       '',
       'Usage:',
-      '  shipmcp doctor [targetDir] [--config <path>] [--probe <url>] [--json]',
+      '  shipmcp doctor [targetDir] [--config <path>] [--probe <url>] [--fix] [--json]',
       '  shipmcp config --client <claude-desktop|claude-code|cursor|vscode|antigravity> --transport <stdio|http> [--name <srv>] [--url <url>] [--cmd <cmd>] [--write]',
       '  shipmcp init [dir] [--name <srv>]',
       '',

@@ -16,6 +16,9 @@
 # 1. Audit any MCP project or client config (0–100 score)
 npx shipmcp-cli doctor
 
+# Auto-apply safe, non-destructive fixes (.gitignore, .env.example, SHIPMCP_REMEDIATION.md)
+npx shipmcp-cli doctor --fix
+
 # Or probe a live remote MCP server endpoint
 npx shipmcp-cli doctor --probe https://my-mcp.fly.dev/mcp
 
@@ -30,7 +33,7 @@ npx shipmcp-cli init my-mcp-server
 
 ## Commands
 
-### `shipmcp doctor [targetDir] [--config <path>] [--probe <url>] [--json]`
+### `shipmcp doctor [targetDir] [--config <path>] [--probe <url>] [--fix] [--json]`
 
 Scans your MCP server codebase and client configurations across 6 production-readiness pillars:
 
@@ -40,6 +43,11 @@ Scans your MCP server codebase and client configurations across 6 production-rea
 4. **Rate Limiting & Timeouts:** Checks for sliding-window rate limiting and `AbortSignal.timeout` / `AbortController` on outbound `fetch` or `axios` calls.
 5. **SSRF & SQL Safety:** Flags unguarded dynamic `fetch(url)` (missing private-IP/DNS validation) and raw `.query(sql)` without read-only guards.
 6. **Client Config Validation:** Validates JSON syntax, warns on relative command paths (`./...`), non-TLS remote `http://` URLs, and plaintext secrets inside `env`.
+
+When passed `--fix`, `shipmcp doctor --fix` applies safe, non-destructive, idempotent remediations without modifying your `.ts`/`.js` application code:
+- Creates or updates `.gitignore` to exclude `.env` and `.env.*` (while preserving `!.env.example`).
+- Creates `.env.example` documenting `TRANSPORT_MODE`, `PORT`, `POLAR_ORGANIZATION_ID`, `RATE_LIMIT_MAX`, `RATE_LIMIT_WINDOW_MS`, and `ALLOWED_ORIGINS`.
+- Generates `SHIPMCP_REMEDIATION.md` with an actionable checklist for any remaining code-level warnings or failures.
 
 When passed `--probe <url>`, `shipmcp doctor --probe <url> [--json]` runs 6 live remote security & readiness probes against the endpoint (`HTTPS` transport, `/healthz` reachability & `<800ms` latency, unauthenticated `/mcp` gate, invalid token/license rejection, `OPTIONS` CORS origin reflection check, and rate-limit header visibility).
 

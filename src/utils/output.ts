@@ -1,4 +1,5 @@
 import type { AuditFinding, AuditReport, CheckSeverity } from '../core/auditors.js';
+import type { FixResult } from '../core/fixer.js';
 
 function useColor(): boolean {
   if (process.env['NO_COLOR'] !== undefined) return false;
@@ -66,6 +67,38 @@ export function formatDoctorReport(report: AuditReport, asJson: boolean): string
 
   lines.push('');
   return `${lines.join('\n')}\n`;
+}
+
+export function formatDoctorFixReport(
+  reportBefore: AuditReport,
+  fixes: FixResult,
+  reportAfter: AuditReport,
+): string {
+  const color = useColor();
+  const lines: string[] = [];
+
+  lines.push('');
+  lines.push(paint('ShipMCP Doctor --fix — Applied Remediations', ANSI.bold, color));
+  lines.push('');
+
+  if (fixes.applied.length === 0) {
+    lines.push(paint('  No new fixes needed (all safe fixes already applied).', ANSI.dim, color));
+  } else {
+    for (const fix of fixes.applied) {
+      const tag = paint(`[${fix.action.toUpperCase()}]`, ANSI.green, color);
+      lines.push(`  ${tag} ${paint(fix.file, ANSI.bold, color)} — ${fix.description}`);
+    }
+  }
+
+  if (fixes.skipped.length > 0) {
+    lines.push('');
+    lines.push(paint(`  Skipped: ${fixes.skipped.join(', ')}`, ANSI.dim, color));
+  }
+
+  lines.push('');
+  lines.push(`Score: ${reportBefore.score}/100 -> ${reportAfter.score}/100`);
+
+  return `${lines.join('\n')}${formatDoctorReport(reportAfter, false)}`;
 }
 
 function formatFindingLine(finding: AuditFinding, color: boolean): string {
