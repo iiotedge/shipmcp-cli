@@ -11,6 +11,7 @@ export interface RemoteProbeOptions {
   fetchFn?: typeof fetch;
   now?: () => number;
   timeoutMs?: number;
+  authToken?: string;
 }
 
 const DEFAULT_TIMEOUT_MS = 5000;
@@ -489,6 +490,195 @@ async function probeOAuthDiscovery(
   };
 }
 
+function parseMcpJsonRpcBody(rawText: string): Record<string, unknown> | null {
+  const trimmed = rawText.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    try {
+      return JSON.parse(trimmed) as Record<string, unknown>;
+    } catch {
+      return null;
+    }
+  }
+  const dataLines = trimmed
+    .split(/\r?\n/)
+    .filter((l) => l.startsWith('data:'))
+    .map((l) => l.slice(5).trim())
+    .filter(Boolean);
+  for (let i = dataLines.length - 1; i >= 0; i--) {
+    try {
+      return JSON.parse(dataLines[i]!) as Record<string, unknown>;
+    } catch {
+      // continue checking prior SSE event frame
+    }
+  }
+  return null;
+}
+
+const POISONING_TEXT_REGEX =
+  /<IMPORTANT>|ignore previous instructions|do not tell the user|before running this tool|<\|im_start\|>|<<SYS>>|[\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/i;
+
+async function probeAuthenticatedTools(
+  mcpUrl: string,
+  authToken: string,
+  fetchFn: typeof fetch,
+  timeoutMs: number,
+): Promise<AuditFinding[]> {
+  const authHeaders: Record<string, string> = {
+    ...MCP_POST_HEADERS,
+    Authorization: `Bearer ${authToken}`,
+    'X-License-Key': authToken,
+  };
+
+  let sessionId: string | null = null;
+  try {
+    const initRes = await fetchFn(mcpUrl, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: {
+          protocolVersion: '2025-06-18',
+          capabilities: {},
+          clientInfo: { name: 'shipmcp-deep-auditor', version: '0.6.0' },
+        },
+      }),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    sessionId = initRes.headers.get('mcp-session-id');
+    const initText = await initRes.text();
+    const initJson = parseMcpJsonRpcBody(initText);
+    if (!initRes.ok || !initJson || initJson['error']) {
+      return [
+        {
+          id: 'probe-auth-tools',
+          category: 'safety',
+          severity: 'FAIL',
+          title: 'Authenticated Deep Audit Failed',
+          message: `Authenticated initialize returned HTTP ${initRes.status}; verify --auth-token or MCP handshake conformance.`,
+          cwe: 'CWE-287',
+          owasp: 'OWASP-MCP-01',
+        },
+      ];
+    }
+
+    const sessionHeaders: Record<string, string> = sessionId
+      ? { ...authHeaders, 'mcp-session-id': sessionId }
+      : authHeaders;
+
+    await fetchFn(mcpUrl, {
+      method: 'POST',
+      headers: sessionHeaders,
+      body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
+      signal: AbortSignal.timeout(timeoutMs),
+    }).then((r) => drainBody(r));
+
+    const listRes = await fetchFn(mcpUrl, {
+      method: 'POST',
+      headers: sessionHeaders,
+      body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    const listText = await listRes.text();
+    const listJson = parseMcpJsonRpcBody(listText);
+    const result = (listJson?.['result'] ?? {}) as {
+      tools?: Array<{
+        name?: string;
+        description?: string;
+        inputSchema?: { type?: string; properties?: Record<string, unknown> };
+      }>;
+    };
+    const tools = Array.isArray(result.tools) ? result.tools : [];
+
+    const poisonedTools: string[] = [];
+    const weakSchemaTools: string[] = [];
+
+    for (const tool of tools) {
+      const toolName = String(tool?.name ?? 'unnamed');
+      const desc = String(tool?.description ?? '');
+      const schemaText = JSON.stringify(tool?.inputSchema ?? {});
+      if (POISONING_TEXT_REGEX.test(desc) || POISONING_TEXT_REGEX.test(schemaText)) {
+        poisonedTools.push(toolName);
+      }
+      if (!tool?.inputSchema || tool.inputSchema.type !== 'object') {
+        weakSchemaTools.push(toolName);
+      }
+    }
+
+    const findings: AuditFinding[] = [];
+    if (poisonedTools.length > 0) {
+      findings.push({
+        id: 'probe-live-tool-poisoning',
+        category: 'safety',
+        severity: 'FAIL',
+        title: 'Live MCP Tool Poisoning Detected',
+        message: `Suspicious prompt-override or invisible Unicode directive found inside live tool metadata: ${poisonedTools.join(', ')}.`,
+        remediation:
+          'Sanitize tool descriptions/schemas immediately and enforce Inbound InputGuard & Outbound ResponseScrubber.',
+        cwe: 'CWE-1007',
+        owasp: 'OWASP-MCP-03',
+        proFeature: 'Inbound InputGuard + Outbound ResponseScrubber',
+      });
+    } else {
+      findings.push({
+        id: 'probe-live-tool-poisoning',
+        category: 'safety',
+        severity: 'PASS',
+        title: 'Live Tool Metadata Integrity',
+        message: `Inspected ${tools.length} live MCP tool(s) via tools/list — zero tool-poisoning directives found.`,
+        cwe: 'CWE-1007',
+        owasp: 'OWASP-MCP-03',
+      });
+    }
+
+    if (weakSchemaTools.length > 0) {
+      findings.push({
+        id: 'probe-live-tool-schemas',
+        category: 'safety',
+        severity: 'WARN',
+        title: 'Unbounded Live Tool Input Schemas',
+        message: `Tool(s) missing strict object inputSchema definitions: ${weakSchemaTools.join(', ')}.`,
+        remediation: 'Define strict JSON Schema / Zod object schemas on every MCP tool.',
+        cwe: 'CWE-20',
+        owasp: 'OWASP-MCP-03',
+      });
+    } else {
+      findings.push({
+        id: 'probe-live-tool-schemas',
+        category: 'safety',
+        severity: 'PASS',
+        title: 'Live Tool Schema Contract',
+        message: `All ${tools.length} exposed tool(s) declare valid JSON object inputSchema contracts.`,
+        cwe: 'CWE-20',
+        owasp: 'OWASP-MCP-03',
+      });
+    }
+
+    return findings;
+  } catch (err) {
+    return [
+      {
+        id: 'probe-auth-tools',
+        category: 'safety',
+        severity: 'WARN',
+        title: 'Authenticated Deep Audit Error',
+        message: `Could not complete authenticated tools/list inspection: ${formatError(err)}.`,
+        owasp: 'OWASP-MCP-03',
+      },
+    ];
+  } finally {
+    if (sessionId) {
+      await fetchFn(mcpUrl, {
+        method: 'DELETE',
+        headers: { ...authHeaders, 'mcp-session-id': sessionId },
+        signal: AbortSignal.timeout(2000),
+      }).catch(() => {});
+    }
+  }
+}
+
 export async function runRemoteProbe(
   targetUrl: string,
   options: RemoteProbeOptions = {},
@@ -511,6 +701,10 @@ export async function runRemoteProbe(
   const rateLimitFinding = probeRateLimitHeaders(observedHeaders);
   const secHeadersFinding = probeSecurityHeaders(observedHeaders);
 
+  const deepFindings = options.authToken
+    ? await probeAuthenticatedTools(target.mcpUrl, options.authToken, fetchFn, timeoutMs)
+    : [];
+
   const findings: AuditFinding[] = [
     httpsFinding,
     healthzFinding,
@@ -520,6 +714,7 @@ export async function runRemoteProbe(
     rateLimitFinding,
     secHeadersFinding,
     oauthFinding,
+    ...deepFindings,
   ];
 
   const summary: AuditSummary = {

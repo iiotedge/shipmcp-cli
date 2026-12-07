@@ -466,6 +466,8 @@ function auditSafetyGuards(sourceFiles: ProjectFile[]): AuditFinding[] {
   const sqlIssues: { file: string; line: number }[] = [];
 
   const cmdIssues: { file: string; line: number; detail: string }[] = [];
+  const pathIssues: { file: string; line: number }[] = [];
+  const poisoningIssues: { file: string; line: number; detail: string }[] = [];
 
   for (const file of sourceFiles) {
     const hasSsrfGuard =
@@ -477,6 +479,13 @@ function auditSafetyGuards(sourceFiles: ProjectFile[]): AuditFinding[] {
         file.content,
       );
     const hasChildProcess = /\bnode:child_process\b|\bchild_process\b/.test(file.content);
+    const hasPathBoundaryGuard =
+      /(?:startsWith\s*\(|path\.relative\s*\(|allowedRoot|rootDir|sandboxRoot|assertSafePath|isPathInside)/i.test(
+        file.content,
+      );
+    const isGuardDefinitionFile = /(?:input-guard|response-scrubber)\.[cm]?[jt]s$/i.test(
+      file.path,
+    );
 
     const lines = file.content.split(/\r?\n/);
     for (let idx = 0; idx < lines.length; idx++) {
@@ -531,6 +540,44 @@ function auditSafetyGuards(sourceFiles: ProjectFile[]): AuditFinding[] {
           line: idx + 1,
           detail: 'eval() invocation detected.',
         });
+      }
+
+      // Check CWE-22 unguarded dynamic filesystem reads/writes
+      const fsMatch =
+        /\bfs(?:Promises)?\.(?:readFile|readFileSync|writeFile|writeFileSync|unlink|unlinkSync|rm|rmSync|readdir|readdirSync)\s*\(\s*([^,)]+)/.exec(
+          line,
+        );
+      if (fsMatch && !hasPathBoundaryGuard) {
+        const arg = (fsMatch[1] ?? '').trim();
+        const isStaticPath =
+          (arg.startsWith("'") && arg.endsWith("'")) ||
+          (arg.startsWith('"') && arg.endsWith('"')) ||
+          (arg.startsWith('`') && !arg.includes('${')) ||
+          /^(?:envPath|gitignorePath|pkgPath|configPath)$/.test(arg);
+        if (!isStaticPath) {
+          pathIssues.push({ file: file.path, line: idx + 1 });
+        }
+      }
+
+      // Check CWE-1007 / OWASP-MCP-03 tool poisoning / invisible Unicode control chars
+      if (!isGuardDefinitionFile) {
+        if (/[\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/.test(line)) {
+          poisoningIssues.push({
+            file: file.path,
+            line: idx + 1,
+            detail: 'Hidden zero-width or bidirectional Unicode character detected.',
+          });
+        } else if (
+          /<IMPORTANT>|ignore previous instructions|do not tell the user|exfiltrate/i.test(
+            line,
+          )
+        ) {
+          poisoningIssues.push({
+            file: file.path,
+            line: idx + 1,
+            detail: 'Suspicious tool-poisoning prompt directive detected.',
+          });
+        }
       }
     }
   }
@@ -614,6 +661,62 @@ function auditSafetyGuards(sourceFiles: ProjectFile[]): AuditFinding[] {
       message: 'No shell-invoking exec()/eval() patterns detected.',
       cwe: 'CWE-78',
       owasp: 'OWASP-MCP-05',
+    });
+  }
+
+  if (pathIssues.length > 0) {
+    const first = pathIssues[0]!;
+    findings.push({
+      id: 'safety-path-traversal',
+      category: 'safety',
+      severity: 'FAIL',
+      title: 'Potential Path Traversal Risk',
+      message: `Dynamic filesystem call in ${first.file}:${first.line} lacks root-directory containment checks.`,
+      file: first.file,
+      line: first.line,
+      remediation:
+        'Canonicalize with path.resolve(rootDir, input) and verify resolved.startsWith(rootDir + path.sep).',
+      cwe: 'CWE-22',
+      owasp: 'OWASP-MCP-05',
+      proFeature: 'Strict Zod path bounds & Inbound InputGuard',
+    });
+  } else {
+    findings.push({
+      id: 'safety-path-traversal',
+      category: 'safety',
+      severity: 'PASS',
+      title: 'Filesystem Path Containment',
+      message: 'No unguarded dynamic filesystem reads or writes detected.',
+      cwe: 'CWE-22',
+      owasp: 'OWASP-MCP-05',
+    });
+  }
+
+  if (poisoningIssues.length > 0) {
+    const first = poisoningIssues[0]!;
+    findings.push({
+      id: 'safety-tool-poisoning',
+      category: 'safety',
+      severity: 'FAIL',
+      title: 'Tool Poisoning / Hidden Unicode Payload',
+      message: `${first.detail} Review ${first.file}:${first.line}.`,
+      file: first.file,
+      line: first.line,
+      remediation:
+        'Remove hidden directives or invisible bidirectional Unicode characters and enable inbound InputGuard.',
+      cwe: 'CWE-1007',
+      owasp: 'OWASP-MCP-03',
+      proFeature: 'Inbound InputGuard (src/guards/input-guard.ts)',
+    });
+  } else {
+    findings.push({
+      id: 'safety-tool-poisoning',
+      category: 'safety',
+      severity: 'PASS',
+      title: 'Tool-Poisoning & Trojan Unicode Scan',
+      message: 'No hidden prompt directives or zero-width/bidi Unicode characters detected.',
+      cwe: 'CWE-1007',
+      owasp: 'OWASP-MCP-03',
     });
   }
 

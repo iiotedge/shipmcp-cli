@@ -8,6 +8,7 @@ import {
   type ProjectFile,
 } from '../core/auditors.js';
 import { applyDoctorFixes } from '../core/fixer.js';
+import { toHtmlComplianceReport } from '../core/html-report.js';
 import { runRemoteProbe } from '../core/probe.js';
 import { toSarifReport } from '../core/sarif.js';
 import { formatDoctorFixReport, formatDoctorReport } from '../utils/output.js';
@@ -126,6 +127,7 @@ export async function runDoctorCommand(argv: string[]): Promise<number> {
     options: {
       config: { type: 'string' },
       probe: { type: 'string' },
+      'auth-token': { type: 'string' },
       fix: { type: 'boolean', default: false },
       json: { type: 'boolean', default: false },
       format: { type: 'string' },
@@ -137,15 +139,16 @@ export async function runDoctorCommand(argv: string[]): Promise<number> {
   if (values.help) {
     process.stdout.write(
       [
-        'Usage: shipmcp doctor [targetDir] [--config <path>] [--probe <url>] [--fix] [--format text|json|sarif] [--json]',
+        'Usage: shipmcp doctor [targetDir] [--config <path>] [--probe <url>] [--auth-token <token>] [--fix] [--format text|json|sarif|html] [--json]',
         '',
         'Audit an MCP server project, client config, or live remote MCP endpoint for OWASP MCP & CWE readiness.',
         '',
         'Options:',
         '  --config <path>          Path to a client MCP config JSON file to validate',
         '  --probe <url>            Probe a live remote MCP server URL (e.g. https://mcp.example.com/mcp)',
+        '  --auth-token <token>     Optional Bearer/license token for live tools/list poisoning & schema audit',
         '  --fix                    Apply safe, non-destructive fixes (.gitignore, .env.example, SHIPMCP_REMEDIATION.md)',
-        '  --format <type>          Output format: text, json, or sarif (SARIF 2.1.0)',
+        '  --format <type>          Output format: text, json, sarif (SARIF 2.1.0), or html (Compliance Certificate)',
         '  --json                   Shorthand for --format json',
         '  --sarif                  Shorthand for --format sarif',
         '  -h, --help               Show this help message',
@@ -160,8 +163,13 @@ export async function runDoctorCommand(argv: string[]): Promise<number> {
     : values.json
       ? 'json'
       : (values.format ?? 'text').toLowerCase();
-  if (resolvedFormat !== 'text' && resolvedFormat !== 'json' && resolvedFormat !== 'sarif') {
-    throw new Error(`Unsupported --format "${values.format}". Expected text, json, or sarif.`);
+  if (
+    resolvedFormat !== 'text' &&
+    resolvedFormat !== 'json' &&
+    resolvedFormat !== 'sarif' &&
+    resolvedFormat !== 'html'
+  ) {
+    throw new Error(`Unsupported --format "${values.format}". Expected text, json, sarif, or html.`);
   }
 
   if (values.fix && values.probe !== undefined) {
@@ -190,7 +198,9 @@ export async function runDoctorCommand(argv: string[]): Promise<number> {
 
   let report: AuditReport;
   if (values.probe !== undefined) {
-    report = await runRemoteProbe(values.probe);
+    report = await runRemoteProbe(values.probe, {
+      ...(values['auth-token'] ? { authToken: values['auth-token'] } : {}),
+    });
   } else {
     const targetDir = positionals[0] ?? '.';
     report = executeDoctor(targetDir, {
@@ -200,6 +210,8 @@ export async function runDoctorCommand(argv: string[]): Promise<number> {
 
   if (resolvedFormat === 'sarif') {
     process.stdout.write(`${JSON.stringify(toSarifReport(report), null, 2)}\n`);
+  } else if (resolvedFormat === 'html') {
+    process.stdout.write(toHtmlComplianceReport(report));
   } else {
     process.stdout.write(formatDoctorReport(report, resolvedFormat === 'json'));
   }

@@ -23,7 +23,7 @@ function printUsage(): void {
       `shipmcp v${getCliVersion()} — Ship & audit production-ready MCP servers`,
       '',
       'Usage:',
-      '  shipmcp doctor [targetDir] [--config <path>] [--probe <url>] [--fix] [--format text|json|sarif] [--json]',
+      '  shipmcp doctor [targetDir] [--config <path>] [--probe <url>] [--auth-token <token>] [--fix] [--format text|json|sarif|html] [--json]',
       '  shipmcp config --client <claude-desktop|claude-code|cursor|vscode|antigravity> --transport <stdio|http> [--name <srv>] [--url <url>] [--cmd <cmd>] [--write]',
       '  shipmcp init [dir] [--name <srv>]',
       '  shipmcp generate --openapi <path-or-url> [--out <dir>] [--name <srv>] [--base-url <url>] [--force] [--json]',

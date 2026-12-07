@@ -19,8 +19,8 @@ npx shipmcp-cli doctor
 # Auto-apply safe, non-destructive fixes (.gitignore, .env.example, SHIPMCP_REMEDIATION.md)
 npx shipmcp-cli doctor --fix
 
-# Or probe a live remote MCP server endpoint
-npx shipmcp-cli doctor --probe https://my-mcp.fly.dev/mcp
+# Or probe a live remote MCP server endpoint (add --auth-token for live tools/list poisoning inspection)
+npx shipmcp-cli doctor --probe https://my-mcp.fly.dev/mcp --auth-token "$MCP_TOKEN" --format html > audit-report.html
 
 # 2. Generate MCP config for Cursor, Claude Desktop, Claude Code, VS Code, or Antigravity
 npx shipmcp-cli config --client cursor --transport http --name my-mcp --url https://my-mcp.fly.dev/mcp
@@ -36,15 +36,15 @@ npx shipmcp-cli generate --openapi ./openapi.yaml --out ./generated-mcp
 
 ## Commands
 
-### `shipmcp doctor [targetDir] [--config <path>] [--probe <url>] [--fix] [--format text|json|sarif] [--json]`
+### `shipmcp doctor [targetDir] [--config <path>] [--probe <url>] [--auth-token <token>] [--fix] [--format text|json|sarif|html] [--json]`
 
-Scans your MCP server codebase and client configurations across OWASP MCP & CWE security controls (`CWE-78`, `CWE-89`, `CWE-200`, `CWE-306`, `CWE-400`, `CWE-770`, `CWE-798`, `CWE-918`) and emits `Grade A+..F` or **SARIF 2.1.0** (`--format sarif`):
+Scans your MCP server codebase and client configurations across OWASP MCP & CWE security controls (`CWE-20`, `CWE-22`, `CWE-78`, `CWE-89`, `CWE-200`, `CWE-306`, `CWE-400`, `CWE-770`, `CWE-798`, `CWE-918`, `CWE-1007`) and emits `Grade A+..F`, **SARIF 2.1.0** (`--format sarif`), or a standalone **HTML Compliance Certificate** (`--format html`):
 
 1. **Transport & Healthcheck (`OWASP-MCP-01`):** Checks for `StreamableHTTPServerTransport` + `/healthz` vs `StdioServerTransport`-only.
 2. **Secret Hygiene (`CWE-798` / `CWE-200`):** Scans `.ts`, `.js`, `.json`, and un-ignored `.env` files for hardcoded `sk_`, `polar_`, `ghp_`, and `Bearer` tokens, and ensures `.gitignore` covers `.env`.
 3. **Auth & Monetization (`CWE-306` / `OWASP-MCP-01`):** Verifies authentication / license middleware on remote HTTP endpoints.
 4. **Rate Limiting & Timeouts (`CWE-770` / `CWE-400`):** Checks for sliding-window rate limiting and `AbortSignal.timeout` / `AbortController` on outbound `fetch` or `axios` calls.
-5. **SSRF, SQL, Shell & Prompt-Injection Guards (`CWE-918` / `CWE-89` / `CWE-78` / `CWE-20`):** Flags unguarded dynamic `fetch(url)`, raw `.query(sql)`, shell-invoking `exec`/`eval`, unvalidated tool schemas, and missing outbound PII/injection response scrubbing.
+5. **SSRF, SQL, Path Traversal, Shell & Tool-Poisoning Guards (`CWE-918` / `CWE-89` / `CWE-22` / `CWE-78` / `CWE-20` / `CWE-1007`):** Flags unguarded dynamic `fetch(url)`, raw `.query(sql)`, uncontained filesystem path operations (`fs.*(path.join/resolve)`), shell-invoking `exec`/`eval`, hidden Unicode / `<IMPORTANT>` prompt-override tool poisoning, unvalidated tool schemas, and missing outbound PII/injection response scrubbing.
 6. **Client Config Validation:** Validates JSON syntax, warns on relative command paths (`./...`), non-TLS remote `http://` URLs, and plaintext secrets inside `env`.
 
 When passed `--fix`, `shipmcp doctor --fix` applies safe, non-destructive, idempotent remediations without modifying your `.ts`/`.js` application code:
@@ -52,7 +52,7 @@ When passed `--fix`, `shipmcp doctor --fix` applies safe, non-destructive, idemp
 - Creates `.env.example` documenting `TRANSPORT_MODE`, `PORT`, `POLAR_ORGANIZATION_ID`, `RATE_LIMIT_MAX`, `RATE_LIMIT_WINDOW_MS`, and `ALLOWED_ORIGINS`.
 - Generates `SHIPMCP_REMEDIATION.md` with an actionable checklist for any remaining code-level warnings or failures.
 
-When passed `--probe <url>`, `shipmcp doctor --probe <url> [--format json|sarif]` runs 8 live remote security & readiness probes against the endpoint (`HTTPS` transport, `/healthz` reachability & `<800ms` latency, unauthenticated `/mcp` gate, invalid token/license rejection, `OPTIONS` CORS origin reflection, rate-limit headers, `X-Powered-By` / `nosniff` header hygiene, and RFC 9728 OAuth discovery).
+When passed `--probe <url>`, `shipmcp doctor --probe <url> [--auth-token <token>] [--format json|sarif|html]` runs 8 live remote security & readiness probes against the endpoint (`HTTPS` transport, `/healthz` reachability & `<800ms` latency, unauthenticated `/mcp` gate, invalid token/license rejection, `OPTIONS` CORS origin reflection, rate-limit headers, `X-Powered-By` / `nosniff` header hygiene, and RFC 9728 OAuth discovery), plus authenticated `initialize` → `tools/list` live tool-poisoning (`CWE-1007`) and schema (`CWE-20`) inspection when `--auth-token` is provided.
 
 - **Exit code `0`**: Zero `FAIL` findings (CI-friendly with `--json`).
 - **Exit code `1`**: One or more `FAIL` findings.
