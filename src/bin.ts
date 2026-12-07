@@ -3,6 +3,7 @@ import * as fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { runConfigCommand } from './commands/config.js';
 import { runDoctorCommand } from './commands/doctor.js';
+import { runGenerateCommand } from './commands/generate.js';
 import { runInitCommand } from './commands/init.js';
 
 function getCliVersion(): string {
@@ -10,9 +11,9 @@ function getCliVersion(): string {
     const pkgUrl = new URL('../package.json', import.meta.url);
     const raw = fs.readFileSync(pkgUrl, 'utf8');
     const parsed = JSON.parse(raw) as { version?: string };
-    return parsed.version ?? '0.3.0';
+    return parsed.version ?? '0.4.0';
   } catch {
-    return '0.3.0';
+    return '0.4.0';
   }
 }
 
@@ -25,6 +26,7 @@ function printUsage(): void {
       '  shipmcp doctor [targetDir] [--config <path>] [--probe <url>] [--fix] [--json]',
       '  shipmcp config --client <claude-desktop|claude-code|cursor|vscode|antigravity> --transport <stdio|http> [--name <srv>] [--url <url>] [--cmd <cmd>] [--write]',
       '  shipmcp init [dir] [--name <srv>]',
+      '  shipmcp generate --openapi <path-or-url> [--out <dir>] [--name <srv>] [--base-url <url>] [--force] [--json]',
       '',
       'Global options:',
       '  -h, --help      Show help',
@@ -57,6 +59,8 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
         return runConfigCommand(rest);
       case 'init':
         return runInitCommand(rest);
+      case 'generate':
+        return await runGenerateCommand(rest);
       default:
         process.stderr.write(`Unknown command: "${command}"\n\n`);
         printUsage();

@@ -224,7 +224,7 @@ export class RateLimiter { limit() { return 429; } }
     assert.match(cliRes.stderr, /Cannot combine --fix and --probe/);
   });
 
-  it('documents --fix in --help and reports version 0.3.0', () => {
+  it('documents --fix in --help and reports version 0.4.0', () => {
     const doctorHelp = spawnSync(process.execPath, [BIN_PATH, 'doctor', '--help'], {
       encoding: 'utf8',
     });
@@ -241,6 +241,6 @@ export class RateLimiter { limit() { return 429; } }
       encoding: 'utf8',
     });
     assert.equal(ver.status, 0);
-    assert.equal(ver.stdout.trim(), '0.3.0');
+    assert.equal(ver.stdout.trim(), '0.4.0');
   });
 });

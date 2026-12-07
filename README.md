@@ -27,6 +27,9 @@ npx shipmcp-cli config --client cursor --transport http --name my-mcp --url http
 
 # 3. Scaffold a minimal MIT stdio MCP server
 npx shipmcp-cli init my-mcp-server
+
+# 4. Generate a hardened MCP server from an OpenAPI 3.0/3.1 JSON or YAML spec
+npx shipmcp-cli generate --openapi ./openapi.yaml --out ./generated-mcp
 ```
 
 ---
@@ -69,6 +72,15 @@ Options: `--name <srv>`, `--url <url>`, `--cmd <cmd>`, `--write`, `--out <path>`
 ### `shipmcp init [dir] [--name <srv>] [--force]`
 
 Scaffolds a minimal MIT-licensed TypeScript `stdio` MCP starter (`package.json`, `tsconfig.json`, `src/index.ts` with a Zod-validated `ping` tool, `.gitignore`, `README.md`).
+
+### `shipmcp generate --openapi <path-or-https-url> [--out <dir>] [--name <srv>] [--base-url <url>] [--force] [--json]`
+
+Zero-dependency OpenAPI 3.0 / 3.1 (JSON or YAML) to Hardened MCP scaffold generator:
+
+- Resolves local `$ref` pointers (`#/components/schemas/...`, `#/components/parameters/...`) and extracts `GET`, `POST`, `PUT`, `PATCH`, `DELETE` operations.
+- Generates Zod-validated MCP tools in `src/generated-tools.ts` with `encodeURIComponent` path params, `URLSearchParams` query params, JSON request bodies, and `UPSTREAM_API_KEY` env-based `Bearer` auth.
+- Routes every outbound HTTP call through `src/ssrf-guard.ts` (blocking loopback, RFC1918, CGNAT, link-local, `169.254.169.254`, `::1`, `fc00:`, `fe80:`, `::ffff:`, DNS rebinding, embedded credentials, enforcing `AbortSignal.timeout(10_000)` and a `2 MB` payload cap).
+- Scaffolds `package.json`, `tsconfig.json`, `.gitignore`, `.env.example`, `src/index.ts`, and `README.md` that pass `shipmcp doctor` with zero `FAIL`s.
 
 ---
 
