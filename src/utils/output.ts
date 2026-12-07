@@ -47,8 +47,9 @@ export function formatDoctorReport(report: AuditReport, asJson: boolean): string
 
   const scoreColor =
     report.score >= 85 ? ANSI.green : report.score >= 60 ? ANSI.yellow : ANSI.red;
+  const gradeLabel = report.grade ? ` [Grade ${report.grade}]` : '';
   lines.push(
-    `Score: ${paint(`${report.score}/100`, `${ANSI.bold}${scoreColor}`, color)}  ` +
+    `Score: ${paint(`${report.score}/100`, `${ANSI.bold}${scoreColor}`, color)}${gradeLabel}  ` +
       `(${report.summary.pass} pass, ${report.summary.warn} warn, ${report.summary.fail} fail)`,
   );
   lines.push('');
@@ -57,6 +58,9 @@ export function formatDoctorReport(report: AuditReport, asJson: boolean): string
     lines.push(formatFindingLine(finding, color));
     if (finding.remediation && finding.severity !== 'PASS') {
       lines.push(paint(`         Fix: ${finding.remediation}`, ANSI.dim, color));
+      if (finding.proFeature) {
+        lines.push(paint(`         Pro: ${finding.proFeature} (shipmcp.org)`, ANSI.cyan, color));
+      }
     }
   }
 
@@ -103,8 +107,10 @@ export function formatDoctorFixReport(
 
 function formatFindingLine(finding: AuditFinding, color: boolean): string {
   const badge = formatBadge(finding.severity, color);
+  const tags = [finding.cwe, finding.owasp].filter(Boolean).join(' · ');
+  const tagSuffix = tags ? ` [${tags}]` : '';
   const location = finding.file
     ? ` (${finding.file}${finding.line ? `:${finding.line}` : ''})`
     : '';
-  return `${badge} ${paint(finding.title, ANSI.bold, color)}${location} — ${finding.message}`;
+  return `${badge} ${paint(finding.title, ANSI.bold, color)}${paint(tagSuffix, ANSI.dim, color)}${location} — ${finding.message}`;
 }

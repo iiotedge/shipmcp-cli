@@ -1,6 +1,6 @@
 {
   "name": "shipmcp-cli",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Audit MCP servers for production readiness, generate multi-client configs, and scaffold hardened MCP servers.",
   "license": "MIT",
   "homepage": "https://shipmcp.org",

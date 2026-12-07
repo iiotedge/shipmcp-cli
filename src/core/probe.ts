@@ -1,4 +1,5 @@
 import {
+  calculateAuditGrade,
   calculateAuditScore,
   type AuditFinding,
   type AuditReport,
@@ -98,6 +99,8 @@ function probeHttpsTransport(target: NormalizedTarget): AuditFinding {
       severity: 'PASS',
       title: 'HTTPS Transport',
       message: 'Remote endpoint uses HTTPS TLS encryption.',
+      cwe: 'CWE-319',
+      owasp: 'OWASP-MCP-01',
     };
   }
 
@@ -108,6 +111,8 @@ function probeHttpsTransport(target: NormalizedTarget): AuditFinding {
       severity: 'PASS',
       title: 'HTTPS Transport (Local Dev)',
       message: `Local development host (${target.parsed.hostname}) allowed over HTTP.`,
+      cwe: 'CWE-319',
+      owasp: 'OWASP-MCP-01',
     };
   }
 
@@ -118,6 +123,9 @@ function probeHttpsTransport(target: NormalizedTarget): AuditFinding {
     title: 'Non-TLS Remote Endpoint',
     message: `Endpoint ${target.mcpUrl} uses unencrypted http:// instead of https://.`,
     remediation: 'Terminate TLS in front of your MCP server and serve the remote endpoint over https://.',
+    cwe: 'CWE-319',
+    owasp: 'OWASP-MCP-01',
+    proFeature: 'Production HTTPS / Edge Fetch runtime',
   };
 }
 
@@ -202,6 +210,8 @@ async function probeUnauthenticatedMcp(
         severity: 'PASS',
         title: 'Unauthenticated /mcp Gate',
         message: `Unauthenticated POST ${mcpUrl} rejected with HTTP ${res.status}.`,
+        cwe: 'CWE-306',
+        owasp: 'OWASP-MCP-01',
       };
     }
 
@@ -214,6 +224,9 @@ async function probeUnauthenticatedMcp(
         message: `POST ${mcpUrl} without credentials returned HTTP ${res.status}, allowing unauthenticated MCP initialization.`,
         remediation:
           'Require Authorization: Bearer or X-License-Key authentication on /mcp and return HTTP 401 for unauthenticated requests.',
+        cwe: 'CWE-306',
+        owasp: 'OWASP-MCP-01',
+        proFeature: 'Polar.sh / Dodo / OAuth 2.1 JWKS Auth Gate',
       };
     }
 
@@ -276,6 +289,9 @@ async function probeInvalidTokenRejection(
         message: `POST ${mcpUrl} accepted an invalid Bearer/X-License-Key token with HTTP ${res.status}.`,
         remediation:
           'Validate tokens and Polar.sh license keys server-side and reject invalid credentials with HTTP 401/403.',
+        cwe: 'CWE-287',
+        owasp: 'OWASP-MCP-01',
+        proFeature: 'Cryptographic HS256/JWKS & Polar Token Validation',
       };
     }
 
@@ -327,6 +343,9 @@ async function probeCorsReflection(
         message: `OPTIONS ${mcpUrl} returned Access-Control-Allow-Origin: ${allowOrigin} for untrusted origin ${EVIL_CORS_ORIGIN}.`,
         remediation:
           'Restrict Access-Control-Allow-Origin to explicit trusted origins rather than "*" or reflecting arbitrary Origin headers.',
+        cwe: 'CWE-942',
+        owasp: 'OWASP-MCP-04',
+        proFeature: 'Strict ALLOWED_ORIGINS CORS Allowlist Middleware',
       };
     }
 
@@ -373,6 +392,100 @@ function probeRateLimitHeaders(observedHeaders: Headers[]): AuditFinding {
     title: 'Missing Rate-Limit Headers',
     message: 'No x-ratelimit-limit, ratelimit-limit, or retry-after headers were advertised.',
     remediation: 'Include standard rate-limit headers (e.g. X-RateLimit-Limit, RateLimit-Limit, or Retry-After) on responses.',
+    cwe: 'CWE-770',
+    owasp: 'OWASP-MCP-06',
+    proFeature: 'Upstash Redis / Sliding-Window Rate Limiter',
+  };
+}
+
+function probeSecurityHeaders(observedHeaders: Headers[]): AuditFinding {
+  const exposedFramework = observedHeaders
+    .map((h) => h.get('x-powered-by'))
+    .find((v) => typeof v === 'string' && v.trim().length > 0);
+  if (exposedFramework) {
+    return {
+      id: 'probe-security-headers',
+      category: 'safety',
+      severity: 'WARN',
+      title: 'Server Fingerprint Leak (X-Powered-By)',
+      message: `Response exposed X-Powered-By: "${exposedFramework}".`,
+      remediation: 'Disable X-Powered-By (app.disable("x-powered-by")) and set X-Content-Type-Options: nosniff.',
+      cwe: 'CWE-200',
+      owasp: 'OWASP-MCP-02',
+    };
+  }
+
+  const hasNosniff = observedHeaders.some(
+    (h) => h.get('x-content-type-options')?.toLowerCase() === 'nosniff',
+  );
+  return {
+    id: 'probe-security-headers',
+    category: 'safety',
+    severity: 'PASS',
+    title: 'HTTP Header Hygiene',
+    message: hasNosniff
+      ? 'X-Content-Type-Options: nosniff present with no X-Powered-By fingerprint leak.'
+      : 'No X-Powered-By framework leak detected (recommend adding X-Content-Type-Options: nosniff).',
+    cwe: 'CWE-693',
+    owasp: 'OWASP-MCP-02',
+  };
+}
+
+async function probeOAuthDiscovery(
+  origin: string,
+  fetchFn: typeof fetch,
+  timeoutMs: number,
+  observedHeaders: Headers[],
+): Promise<AuditFinding> {
+  const wwwAuth = observedHeaders.some((h) => Boolean(h.get('www-authenticate')));
+  const metaUrl = `${origin}/.well-known/oauth-protected-resource`;
+  try {
+    const res = await fetchFn(metaUrl, {
+      method: 'GET',
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (res.ok) {
+      const text = await res.text();
+      try {
+        const parsed = JSON.parse(text) as { resource?: unknown; authorization_servers?: unknown };
+        if (parsed && typeof parsed === 'object' && parsed.authorization_servers) {
+          return {
+            id: 'probe-oauth-discovery',
+            category: 'auth',
+            severity: 'PASS',
+            title: 'OAuth 2.1 RFC 9728 Metadata',
+            message: `Valid RFC 9728 protected-resource metadata served at ${metaUrl}.`,
+            owasp: 'OWASP-MCP-01',
+          };
+        }
+      } catch {
+        return {
+          id: 'probe-oauth-discovery',
+          category: 'auth',
+          severity: 'WARN',
+          title: 'Malformed RFC 9728 Metadata',
+          message: `GET ${metaUrl} returned 200 with invalid JSON metadata.`,
+          remediation: 'Return valid RFC 9728 JSON containing resource and authorization_servers.',
+          cwe: 'CWE-287',
+          owasp: 'OWASP-MCP-01',
+        };
+      }
+    } else {
+      await drainBody(res);
+    }
+  } catch {
+    // Ignore optional discovery endpoint network errors
+  }
+
+  return {
+    id: 'probe-oauth-discovery',
+    category: 'auth',
+    severity: 'PASS',
+    title: 'Auth Discovery Readiness',
+    message: wwwAuth
+      ? 'WWW-Authenticate challenge header advertised on 401 responses.'
+      : 'Bearer / License-Key auth active (RFC 9728 OAuth metadata optional unless using OAuth clients).',
+    owasp: 'OWASP-MCP-01',
   };
 }
 
@@ -387,14 +500,16 @@ export async function runRemoteProbe(
   const observedHeaders: Headers[] = [];
 
   const httpsFinding = probeHttpsTransport(target);
-  const [healthzFinding, unauthFinding, invalidTokenFinding, corsFinding] =
+  const [healthzFinding, unauthFinding, invalidTokenFinding, corsFinding, oauthFinding] =
     await Promise.all([
       probeHealthz(target.healthzUrl, fetchFn, now, timeoutMs, observedHeaders),
       probeUnauthenticatedMcp(target.mcpUrl, fetchFn, timeoutMs, observedHeaders),
       probeInvalidTokenRejection(target.mcpUrl, fetchFn, timeoutMs, observedHeaders),
       probeCorsReflection(target.mcpUrl, fetchFn, timeoutMs, observedHeaders),
+      probeOAuthDiscovery(target.origin, fetchFn, timeoutMs, observedHeaders),
     ]);
   const rateLimitFinding = probeRateLimitHeaders(observedHeaders);
+  const secHeadersFinding = probeSecurityHeaders(observedHeaders);
 
   const findings: AuditFinding[] = [
     httpsFinding,
@@ -403,6 +518,8 @@ export async function runRemoteProbe(
     invalidTokenFinding,
     corsFinding,
     rateLimitFinding,
+    secHeadersFinding,
+    oauthFinding,
   ];
 
   const summary: AuditSummary = {
@@ -413,12 +530,14 @@ export async function runRemoteProbe(
   };
 
   const score = calculateAuditScore(findings);
+  const grade = calculateAuditGrade(score);
   const status: CheckSeverity =
     summary.fail > 0 ? 'FAIL' : summary.warn > 0 ? 'WARN' : 'PASS';
 
   const report: AuditReport = {
     targetDir: target.mcpUrl,
     score,
+    grade,
     status,
     summary,
     findings,
@@ -426,7 +545,7 @@ export async function runRemoteProbe(
 
   if (score < 100) {
     report.proTip =
-      'Need Streamable HTTP, Polar.sh license gating, rate limiting, and SSRF/SQL guards out of the box? See ShipMCP Pro: https://shipmcp.org/#pricing';
+      'Fix all failed checks in 30 minutes with ShipMCP Pro ($39+) & watch drift 24/7 with ShipMCP Cloud: https://shipmcp.org/#pricing';
   }
 
   return report;

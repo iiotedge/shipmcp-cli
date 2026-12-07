@@ -118,10 +118,11 @@ describe('shipmcp doctor --probe', () => {
         assert.equal(report.targetDir, `${baseUrl}/mcp`);
         assert.equal(report.score, 100);
         assert.equal(report.status, 'PASS');
+        assert.equal(report.grade, 'A+');
         assert.equal(report.summary.fail, 0);
         assert.equal(report.summary.warn, 0);
-        assert.equal(report.summary.pass, 6);
-        assert.equal(report.summary.total, 6);
+        assert.equal(report.summary.pass, 8);
+        assert.equal(report.summary.total, 8);
       },
     );
   });
@@ -194,8 +195,9 @@ describe('shipmcp doctor --probe', () => {
         const parsedDirect = JSON.parse(direct.stdout);
         assert.equal(parsedDirect.targetDir, `${baseUrl}/mcp`);
         assert.equal(parsedDirect.score, 100);
+        assert.equal(parsedDirect.grade, 'A+');
         assert.equal(parsedDirect.summary.fail, 0);
-        assert.equal(parsedDirect.summary.total, 6);
+        assert.equal(parsedDirect.summary.total, 8);
 
         const sub = await runCliSubprocess(['doctor', '--probe', `${baseUrl}/mcp`, '--json']);
         assert.equal(sub.code, 0, sub.stderr);

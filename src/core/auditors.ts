@@ -8,6 +8,8 @@ export type AuditCategory =
   | 'safety'
   | 'config';
 
+export type AuditGrade = 'A+' | 'A' | 'B' | 'C' | 'D' | 'F';
+
 export interface AuditFinding {
   id: string;
   category: AuditCategory;
@@ -17,6 +19,9 @@ export interface AuditFinding {
   file?: string;
   line?: number;
   remediation?: string;
+  cwe?: string;
+  owasp?: string;
+  proFeature?: string;
 }
 
 export interface ProjectFile {
@@ -45,10 +50,20 @@ export interface AuditSummary {
 export interface AuditReport {
   targetDir: string;
   score: number;
+  grade?: AuditGrade;
   status: CheckSeverity;
   summary: AuditSummary;
   findings: AuditFinding[];
   proTip?: string;
+}
+
+export function calculateAuditGrade(score: number): AuditGrade {
+  if (score >= 95) return 'A+';
+  if (score >= 85) return 'A';
+  if (score >= 70) return 'B';
+  if (score >= 55) return 'C';
+  if (score >= 40) return 'D';
+  return 'F';
 }
 
 const SOURCE_EXTENSIONS = new Set(['.ts', '.mts', '.cts', '.js', '.mjs', '.cjs']);
@@ -158,6 +173,7 @@ function auditTransport(sourceFiles: ProjectFile[]): {
       message: hasStdio
         ? 'Supports dual transport (Stdio + Streamable HTTP) with /healthz endpoint.'
         : 'Streamable HTTP transport with /healthz endpoint detected.',
+      owasp: 'OWASP-MCP-01',
     });
   } else if (hasStreamableHttp && !hasHealthz) {
     findings.push({
@@ -167,6 +183,8 @@ function auditTransport(sourceFiles: ProjectFile[]): {
       title: 'Missing Healthcheck Endpoint',
       message: 'Streamable HTTP transport detected without a /healthz or /health route.',
       remediation: 'Add a GET /healthz endpoint returning 200 OK for Fly.io/Railway/Docker probes.',
+      owasp: 'OWASP-MCP-06',
+      proFeature: 'HTTP + Edge Fetch /healthz endpoint',
     });
   } else if (hasStdio) {
     findings.push({
@@ -176,6 +194,8 @@ function auditTransport(sourceFiles: ProjectFile[]): {
       title: 'Stdio-Only Transport',
       message: 'Server uses StdioServerTransport only; remote SaaS/hosted clients require Streamable HTTP.',
       remediation: 'Add StreamableHTTPServerTransport on /mcp + /healthz for remote monetization.',
+      owasp: 'OWASP-MCP-01',
+      proFeature: 'Dual Stdio + Streamable HTTP & Edge Fetch transport',
     });
   } else {
     findings.push({
@@ -185,6 +205,7 @@ function auditTransport(sourceFiles: ProjectFile[]): {
       title: 'MCP Transport Not Detected',
       message: 'Could not detect StdioServerTransport or StreamableHTTPServerTransport in source files.',
       remediation: 'Ensure your server initializes an official @modelcontextprotocol/sdk transport.',
+      owasp: 'OWASP-MCP-01',
     });
   }
 
@@ -209,6 +230,8 @@ function auditSecrets(files: ProjectFile[]): AuditFinding[] {
           ? '.env file present without a .gitignore file to prevent committing secrets.'
           : 'No .gitignore found; .env files could be accidentally committed.',
       remediation: 'Add a .gitignore file containing `.env` and `.env.*`.',
+      cwe: 'CWE-200',
+      owasp: 'OWASP-MCP-02',
     });
   } else if (!envIgnored) {
     findings.push({
@@ -219,6 +242,8 @@ function auditSecrets(files: ProjectFile[]): AuditFinding[] {
       message: '.gitignore exists but does not ignore .env files.',
       file: '.gitignore',
       remediation: 'Add `.env` and `.env.*` to .gitignore.',
+      cwe: 'CWE-200',
+      owasp: 'OWASP-MCP-02',
     });
   } else {
     findings.push({
@@ -228,6 +253,8 @@ function auditSecrets(files: ProjectFile[]): AuditFinding[] {
       title: '.gitignore Secret Coverage',
       message: '.gitignore properly ignores .env files.',
       file: '.gitignore',
+      cwe: 'CWE-200',
+      owasp: 'OWASP-MCP-02',
     });
   }
 
@@ -266,6 +293,8 @@ function auditSecrets(files: ProjectFile[]): AuditFinding[] {
             file: file.path,
             line: idx + 1,
             remediation: 'Move credentials to environment variables and rotate any exposed keys.',
+            cwe: 'CWE-798',
+            owasp: 'OWASP-MCP-02',
           });
           break;
         }
@@ -280,6 +309,8 @@ function auditSecrets(files: ProjectFile[]): AuditFinding[] {
       severity: 'PASS',
       title: 'Secret Hygiene Scan',
       message: 'No hardcoded API keys or Bearer tokens detected in source or JSON files.',
+      cwe: 'CWE-798',
+      owasp: 'OWASP-MCP-02',
     });
   }
 
@@ -303,6 +334,9 @@ function auditAuth(sourceFiles: ProjectFile[], hasHttpTransport: boolean): Audit
         message: 'HTTP transport detected without auth or license validation middleware.',
         remediation:
           'Require Authorization: Bearer or X-License-Key verification (e.g. Polar.sh license middleware) returning 401 on unauthorized requests.',
+        cwe: 'CWE-306',
+        owasp: 'OWASP-MCP-01',
+        proFeature: 'Polar / Dodo / OAuth 2.1 JWKS Auth + RBAC',
       },
     ];
   }
@@ -316,6 +350,9 @@ function auditAuth(sourceFiles: ProjectFile[], hasHttpTransport: boolean): Audit
         title: 'No Auth or License Middleware',
         message: 'No license or authentication middleware detected for commercial/remote distribution.',
         remediation: 'Add Polar.sh license validation before exposing tools over remote HTTP.',
+        cwe: 'CWE-306',
+        owasp: 'OWASP-MCP-01',
+        proFeature: 'Polar / Dodo / OAuth 2.1 JWKS Auth + RBAC',
       },
     ];
   }
@@ -327,6 +364,8 @@ function auditAuth(sourceFiles: ProjectFile[], hasHttpTransport: boolean): Audit
       severity: 'PASS',
       title: 'Auth & License Middleware',
       message: 'Authentication / license verification signals detected.',
+      cwe: 'CWE-306',
+      owasp: 'OWASP-MCP-01',
     },
   ];
 }
@@ -347,6 +386,8 @@ function auditRateLimitAndTimeouts(sourceFiles: ProjectFile[]): AuditFinding[] {
       severity: 'PASS',
       title: 'Rate Limiting',
       message: 'Rate limiting logic detected.',
+      cwe: 'CWE-770',
+      owasp: 'OWASP-MCP-06',
     });
   } else {
     findings.push({
@@ -356,6 +397,9 @@ function auditRateLimitAndTimeouts(sourceFiles: ProjectFile[]): AuditFinding[] {
       title: 'Missing Rate Limiter',
       message: 'No sliding-window or per-key rate limiting detected.',
       remediation: 'Add a per-license-key/IP rate limiter returning 429 or RATE_LIMIT_EXCEEDED.',
+      cwe: 'CWE-770',
+      owasp: 'OWASP-MCP-06',
+      proFeature: 'Sliding-Window LRU + Upstash Redis Rate Limiter & Weighted Quotas',
     });
   }
 
@@ -395,6 +439,8 @@ function auditRateLimitAndTimeouts(sourceFiles: ProjectFile[]): AuditFinding[] {
       file: first.file,
       line: first.line,
       remediation: 'Pass `signal: AbortSignal.timeout(10_000)` to all outbound fetch calls.',
+      cwe: 'CWE-400',
+      owasp: 'OWASP-MCP-06',
     });
   } else {
     findings.push({
@@ -406,6 +452,8 @@ function auditRateLimitAndTimeouts(sourceFiles: ProjectFile[]): AuditFinding[] {
         outboundCallsFound > 0
           ? 'Outbound HTTP calls include timeout / AbortSignal protection.'
           : 'No unguarded outbound HTTP calls detected.',
+      cwe: 'CWE-400',
+      owasp: 'OWASP-MCP-06',
     });
   }
 
@@ -417,6 +465,8 @@ function auditSafetyGuards(sourceFiles: ProjectFile[]): AuditFinding[] {
   const ssrfIssues: { file: string; line: number }[] = [];
   const sqlIssues: { file: string; line: number }[] = [];
 
+  const cmdIssues: { file: string; line: number; detail: string }[] = [];
+
   for (const file of sourceFiles) {
     const hasSsrfGuard =
       /(?:isPrivateIp|ssrf|safeFetch|ssrfFetch|169\.254|net\.isIP|dns\/promises|allowedHosts|blockPrivate)/i.test(
@@ -426,6 +476,7 @@ function auditSafetyGuards(sourceFiles: ProjectFile[]): AuditFinding[] {
       /(?:sqlGuard|validateSql|isReadOnly|BEGIN\s+READ\s+ONLY|readOnlySql|assertReadOnlySql)/i.test(
         file.content,
       );
+    const hasChildProcess = /\bnode:child_process\b|\bchild_process\b/.test(file.content);
 
     const lines = file.content.split(/\r?\n/);
     for (let idx = 0; idx < lines.length; idx++) {
@@ -460,6 +511,27 @@ function auditSafetyGuards(sourceFiles: ProjectFile[]): AuditFinding[] {
           sqlIssues.push({ file: file.path, line: idx + 1 });
         }
       }
+
+      // Check CWE-78 unsafe shell execution or eval() in non-test handlers
+      if (hasChildProcess) {
+        if (
+          /(?:^|[^.])\b(?:exec|execSync)\s*\(/.test(line) ||
+          /(?:spawn|spawnSync|execFile|execFileSync)\s*\([^)]*shell\s*:\s*true/.test(line)
+        ) {
+          cmdIssues.push({
+            file: file.path,
+            line: idx + 1,
+            detail: 'Shell-invoking child_process call detected.',
+          });
+        }
+      }
+      if (/(?:^|[^.])\beval\s*\(/.test(line)) {
+        cmdIssues.push({
+          file: file.path,
+          line: idx + 1,
+          detail: 'eval() invocation detected.',
+        });
+      }
     }
   }
 
@@ -475,6 +547,9 @@ function auditSafetyGuards(sourceFiles: ProjectFile[]): AuditFinding[] {
       line: first.line,
       remediation:
         'Route external URLs through an SSRF-safe proxy blocking 127.0.0.0/8, 10.0.0.0/8, 169.254.0.0/16, ::1, and unsafe redirects.',
+      cwe: 'CWE-918',
+      owasp: 'OWASP-MCP-04',
+      proFeature: 'src/guards/ssrf-proxy.ts (DNS + CIDR + 3-hop redirect guard)',
     });
   } else {
     findings.push({
@@ -483,6 +558,8 @@ function auditSafetyGuards(sourceFiles: ProjectFile[]): AuditFinding[] {
       severity: 'PASS',
       title: 'SSRF Safety',
       message: 'No unguarded dynamic fetch() calls detected.',
+      cwe: 'CWE-918',
+      owasp: 'OWASP-MCP-04',
     });
   }
 
@@ -498,6 +575,9 @@ function auditSafetyGuards(sourceFiles: ProjectFile[]): AuditFinding[] {
       line: first.line,
       remediation:
         'Enforce a read-only SQL guard (SELECT/WITH allowlist, block DDL/DML, auto-LIMIT, BEGIN READ ONLY).',
+      cwe: 'CWE-89',
+      owasp: 'OWASP-MCP-05',
+      proFeature: 'src/guards/sql-guard.ts (comment-safe read-only lexer + LIMIT 100)',
     });
   } else {
     findings.push({
@@ -506,7 +586,92 @@ function auditSafetyGuards(sourceFiles: ProjectFile[]): AuditFinding[] {
       severity: 'PASS',
       title: 'SQL Safety',
       message: 'No unguarded dynamic SQL execution detected.',
+      cwe: 'CWE-89',
+      owasp: 'OWASP-MCP-05',
     });
+  }
+
+  if (cmdIssues.length > 0) {
+    const first = cmdIssues[0]!;
+    findings.push({
+      id: 'safety-cmd-injection',
+      category: 'safety',
+      severity: 'FAIL',
+      title: 'Command / Code Execution Risk',
+      message: `${first.detail} Review ${first.file}:${first.line} for argument injection.`,
+      file: first.file,
+      line: first.line,
+      remediation: 'Replace shell execution and eval() with execFileSync(..., { shell: false }) using allowlisted arguments.',
+      cwe: 'CWE-78',
+      owasp: 'OWASP-MCP-05',
+    });
+  } else {
+    findings.push({
+      id: 'safety-cmd-injection',
+      category: 'safety',
+      severity: 'PASS',
+      title: 'Command Injection Safety',
+      message: 'No shell-invoking exec()/eval() patterns detected.',
+      cwe: 'CWE-78',
+      owasp: 'OWASP-MCP-05',
+    });
+  }
+
+  const combined = sourceFiles.map((f) => f.content).join('\n');
+  const registersTools = /\.(?:tool|registerTool)\s*\(|CallToolRequestSchema/.test(combined);
+  if (registersTools) {
+    const hasSchemaValidation = /\bz\.(?:object|string|number|boolean|enum)\s*\(|inputSchema|zod/i.test(
+      combined,
+    );
+    if (hasSchemaValidation) {
+      findings.push({
+        id: 'safety-input-schema',
+        category: 'safety',
+        severity: 'PASS',
+        title: 'Tool Input Schema Validation',
+        message: 'Registered MCP tools enforce structured schema validation (Zod/JSON Schema).',
+        cwe: 'CWE-20',
+        owasp: 'OWASP-MCP-03',
+      });
+    } else {
+      findings.push({
+        id: 'safety-input-schema',
+        category: 'safety',
+        severity: 'WARN',
+        title: 'Missing Tool Input Schema Bounds',
+        message: 'MCP tool registrations detected without Zod or JSON inputSchema validation.',
+        remediation: 'Validate and bound every tool argument with Zod schemas (string max length, numeric bounds).',
+        cwe: 'CWE-20',
+        owasp: 'OWASP-MCP-03',
+        proFeature: 'Agent-Rules-Pack + Zod bounded tool schemas',
+      });
+    }
+
+    const hasResponseScrubber =
+      /(?:response-scrubber|scrubToolOutput|scrubCallToolResult|redactSensitive)/i.test(combined);
+    if (hasResponseScrubber) {
+      findings.push({
+        id: 'safety-response-scrubber',
+        category: 'safety',
+        severity: 'PASS',
+        title: 'Outbound PII & Injection Scrubber',
+        message: 'Outbound tool responses pass through secret/PII/injection redaction.',
+        cwe: 'CWE-200',
+        owasp: 'OWASP-MCP-03',
+      });
+    } else {
+      findings.push({
+        id: 'safety-response-scrubber',
+        category: 'safety',
+        severity: 'WARN',
+        title: 'Missing Outbound Response Scrubber',
+        message: 'MCP tools return payloads without automated secret/SSN/card/prompt-injection scrubbing.',
+        remediation: 'Scrub outbound CallToolResult strings for leaked API keys, PII, and `<|system|>` override delimiters.',
+        cwe: 'CWE-200',
+        owasp: 'OWASP-MCP-03',
+        proFeature: 'src/guards/response-scrubber.ts (PII, Luhn, Secret & Injection Scrubber)',
+      });
+    }
   }
 
   return findings;
@@ -705,12 +870,14 @@ export function runAudit(input: AuditInput): AuditReport {
   };
 
   const score = calculateAuditScore(findings);
+  const grade = calculateAuditGrade(score);
   const status: CheckSeverity =
     summary.fail > 0 ? 'FAIL' : summary.warn > 0 ? 'WARN' : 'PASS';
 
   const report: AuditReport = {
     targetDir: input.targetDir,
     score,
+    grade,
     status,
     summary,
     findings,
@@ -718,7 +885,7 @@ export function runAudit(input: AuditInput): AuditReport {
 
   if (score < 100) {
     report.proTip =
-      'Need Streamable HTTP, Polar.sh license gating, rate limiting, and SSRF/SQL guards out of the box? See ShipMCP Pro: https://shipmcp.org/#pricing';
+      'Fix every CWE/OWASP finding in 30 minutes with ShipMCP Pro ($39+) & monitor drift 24/7 with ShipMCP Cloud: https://shipmcp.org/#pricing';
   }
 
   return report;

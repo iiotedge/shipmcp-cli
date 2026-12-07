@@ -9,6 +9,7 @@ import {
 } from '../core/auditors.js';
 import { applyDoctorFixes } from '../core/fixer.js';
 import { runRemoteProbe } from '../core/probe.js';
+import { toSarifReport } from '../core/sarif.js';
 import { formatDoctorFixReport, formatDoctorReport } from '../utils/output.js';
 
 const IGNORED_DIRS = new Set([
@@ -127,6 +128,8 @@ export async function runDoctorCommand(argv: string[]): Promise<number> {
       probe: { type: 'string' },
       fix: { type: 'boolean', default: false },
       json: { type: 'boolean', default: false },
+      format: { type: 'string' },
+      sarif: { type: 'boolean', default: false },
       help: { type: 'boolean', short: 'h', default: false },
     },
   });
@@ -134,20 +137,31 @@ export async function runDoctorCommand(argv: string[]): Promise<number> {
   if (values.help) {
     process.stdout.write(
       [
-        'Usage: shipmcp doctor [targetDir] [--config <path>] [--probe <url>] [--fix] [--json]',
+        'Usage: shipmcp doctor [targetDir] [--config <path>] [--probe <url>] [--fix] [--format text|json|sarif] [--json]',
         '',
-        'Audit an MCP server project, client config, or live remote MCP endpoint for production readiness.',
+        'Audit an MCP server project, client config, or live remote MCP endpoint for OWASP MCP & CWE readiness.',
         '',
         'Options:',
-        '  --config <path>   Path to a client MCP config JSON file to validate',
-        '  --probe <url>     Probe a live remote MCP server URL (e.g. https://mcp.example.com/mcp)',
-        '  --fix             Apply safe, non-destructive fixes (.gitignore, .env.example, SHIPMCP_REMEDIATION.md)',
-        '  --json            Output machine-readable JSON report',
-        '  -h, --help        Show this help message',
+        '  --config <path>          Path to a client MCP config JSON file to validate',
+        '  --probe <url>            Probe a live remote MCP server URL (e.g. https://mcp.example.com/mcp)',
+        '  --fix                    Apply safe, non-destructive fixes (.gitignore, .env.example, SHIPMCP_REMEDIATION.md)',
+        '  --format <type>          Output format: text, json, or sarif (SARIF 2.1.0)',
+        '  --json                   Shorthand for --format json',
+        '  --sarif                  Shorthand for --format sarif',
+        '  -h, --help               Show this help message',
         '',
       ].join('\n'),
     );
     return 0;
+  }
+
+  const resolvedFormat = values.sarif
+    ? 'sarif'
+    : values.json
+      ? 'json'
+      : (values.format ?? 'text').toLowerCase();
+  if (resolvedFormat !== 'text' && resolvedFormat !== 'json' && resolvedFormat !== 'sarif') {
+    throw new Error(`Unsupported --format "${values.format}". Expected text, json, or sarif.`);
   }
 
   if (values.fix && values.probe !== undefined) {
@@ -184,6 +198,10 @@ export async function runDoctorCommand(argv: string[]): Promise<number> {
     });
   }
 
-  process.stdout.write(formatDoctorReport(report, Boolean(values.json)));
+  if (resolvedFormat === 'sarif') {
+    process.stdout.write(`${JSON.stringify(toSarifReport(report), null, 2)}\n`);
+  } else {
+    process.stdout.write(formatDoctorReport(report, resolvedFormat === 'json'));
+  }
   return report.summary.fail > 0 ? 1 : 0;
 }
