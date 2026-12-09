@@ -268,6 +268,8 @@ paths:
       assert.match(generatedTools, /ssrfSafeFetch/);
       assert.match(generatedTools, /UPSTREAM_API_KEY/);
       assert.match(generatedTools, /Bearer \$\{apiKey\}/);
+      assert.match(generatedTools, /readOnlyHint: true, destructiveHint: false/);
+      assert.match(generatedTools, /readOnlyHint: false, destructiveHint: true/);
 
       const envExample = fs.readFileSync(path.join(outDir, '.env.example'), 'utf8');
       assert.match(envExample, /UPSTREAM_BASE_URL=https:\/\/crm\.example\.com\/v2/);

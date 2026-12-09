@@ -57,7 +57,7 @@ function toSecuritySeverityScore(finding: AuditFinding): string {
  * Converts a ShipMCP audit or remote probe report into a SARIF 2.1.0 document
  * compatible with GitHub Code Scanning, GitLab SAST, and VS Code SARIF Viewer.
  */
-export function toSarifReport(report: AuditReport, cliVersion = '0.5.0'): SarifReport {
+export function toSarifReport(report: AuditReport, cliVersion = '0.7.0'): SarifReport {
   const actionable = report.findings.filter((f) => f.severity !== 'PASS');
   const ruleMap = new Map<string, SarifReport['runs'][number]['tool']['driver']['rules'][number]>();
 

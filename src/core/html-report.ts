@@ -1,6 +1,6 @@
 import type { AuditReport, CheckSeverity } from './auditors.js';
 
-function escapeHtml(value: string): string {
+export function escapeHtml(value: string): string {
   return value
     .replaceAll('&', '&amp;')
     .replaceAll('<', '&lt;')
@@ -19,7 +19,7 @@ function severityPillClass(severity: CheckSeverity): string {
  * Generates a standalone, XSS-safe, print-ready HTML Compliance Report (`--format html`)
  * for agency handoffs, SOC2 evidence, and security reviews.
  */
-export function toHtmlComplianceReport(report: AuditReport, cliVersion = '0.6.0'): string {
+export function toHtmlComplianceReport(report: AuditReport, cliVersion = '0.7.0'): string {
   const grade = report.grade ?? 'A';
   const rowsHtml = report.findings
     .map((f) => {

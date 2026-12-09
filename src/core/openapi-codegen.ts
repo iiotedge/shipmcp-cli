@@ -402,6 +402,12 @@ function renderGeneratedToolsFile(spec: ParsedOpenApiSpec): string {
     const queryFields = fields.filter((f) => f.source === 'query');
     const bodyFields = fields.filter((f) => f.source === 'body');
 
+    const upperMethod = op.method.toUpperCase();
+    const readOnlyHint = upperMethod === 'GET' || upperMethod === 'HEAD' || upperMethod === 'OPTIONS';
+    const destructiveHint = upperMethod === 'POST' || upperMethod === 'PATCH' || upperMethod === 'DELETE';
+    const idempotentHint = readOnlyHint || upperMethod === 'PUT' || upperMethod === 'DELETE';
+    const annotationsLiteral = `{ readOnlyHint: ${readOnlyHint}, destructiveHint: ${destructiveHint}, idempotentHint: ${idempotentHint}, openWorldHint: true }`;
+
     lines.push('');
     lines.push('  server.tool(');
     lines.push(`    ${JSON.stringify(op.toolName)},`);
@@ -409,6 +415,7 @@ function renderGeneratedToolsFile(spec: ParsedOpenApiSpec): string {
 
     if (fields.length === 0) {
       lines.push('    {},');
+      lines.push(`    ${annotationsLiteral},`);
       lines.push('    async () => {');
     } else {
       lines.push('    {');
@@ -416,6 +423,7 @@ function renderGeneratedToolsFile(spec: ParsedOpenApiSpec): string {
         lines.push(`      ${JSON.stringify(field.inputKey)}: ${field.zodExpr},`);
       }
       lines.push('    },');
+      lines.push(`    ${annotationsLiteral},`);
       lines.push('    async (args) => {');
     }
 

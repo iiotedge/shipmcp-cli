@@ -22,6 +22,13 @@ npx shipmcp-cli doctor --fix
 # Or probe a live remote MCP server endpoint (add --auth-token for live tools/list poisoning inspection)
 npx shipmcp-cli doctor --probe https://my-mcp.fly.dev/mcp --auth-token "$MCP_TOKEN" --format html > audit-report.html
 
+# Pin a cryptographic SHA-256 tool manifest lockfile and verify against rug-pull / schema drift
+npx shipmcp-cli lock
+npx shipmcp-cli doctor --verify-lock
+
+# Scan workspace & client configs for shadow MCP servers, unpinned npx/uvx, shell wrappers & plaintext secrets
+npx shipmcp-cli inventory --strict
+
 # 2. Generate MCP config for Cursor, Claude Desktop, Claude Code, VS Code, or Antigravity
 npx shipmcp-cli config --client cursor --transport http --name my-mcp --url https://my-mcp.fly.dev/mcp
 
@@ -36,26 +43,42 @@ npx shipmcp-cli generate --openapi ./openapi.yaml --out ./generated-mcp
 
 ## Commands
 
-### `shipmcp doctor [targetDir] [--config <path>] [--probe <url>] [--auth-token <token>] [--fix] [--format text|json|sarif|html] [--json]`
+### `shipmcp doctor [targetDir] [--config <path>] [--probe <url>] [--auth-token <token>] [--verify-lock [lockPath]] [--fix] [--format text|json|sarif|html] [--json]`
 
-Scans your MCP server codebase and client configurations across OWASP MCP & CWE security controls (`CWE-20`, `CWE-22`, `CWE-78`, `CWE-89`, `CWE-200`, `CWE-306`, `CWE-400`, `CWE-770`, `CWE-798`, `CWE-918`, `CWE-1007`) and emits `Grade A+..F`, **SARIF 2.1.0** (`--format sarif`), or a standalone **HTML Compliance Certificate** (`--format html`):
+Scans your MCP server codebase and client configurations across OWASP MCP & CWE security controls (`CWE-20`, `CWE-22`, `CWE-78`, `CWE-89`, `CWE-200`, `CWE-284`, `CWE-287`, `CWE-306`, `CWE-345`, `CWE-400`, `CWE-693`, `CWE-770`, `CWE-798`, `CWE-918`, `CWE-1007`) and emits `Grade A+..F`, **SARIF 2.1.0** (`--format sarif`), or a standalone **HTML Compliance Certificate** (`--format html`):
 
 1. **Transport & Healthcheck (`OWASP-MCP-01`):** Checks for `StreamableHTTPServerTransport` + `/healthz` vs `StdioServerTransport`-only.
 2. **Secret Hygiene (`CWE-798` / `CWE-200`):** Scans `.ts`, `.js`, `.json`, and un-ignored `.env` files for hardcoded `sk_`, `polar_`, `ghp_`, and `Bearer` tokens, and ensures `.gitignore` covers `.env`.
-3. **Auth & Monetization (`CWE-306` / `OWASP-MCP-01`):** Verifies authentication / license middleware on remote HTTP endpoints.
+3. **Auth, Monetization & OAuth RFC 8707 (`CWE-306` / `CWE-287` / `OWASP-MCP-01`):** Verifies authentication / license middleware on remote HTTP endpoints, checks RFC 8707 `audience` / `resource` indicator binding for OAuth/JWKS auth, and warns on unauthenticated open Dynamic Client Registration (`DCR`).
 4. **Rate Limiting & Timeouts (`CWE-770` / `CWE-400`):** Checks for sliding-window rate limiting and `AbortSignal.timeout` / `AbortController` on outbound `fetch` or `axios` calls.
-5. **SSRF, SQL, Path Traversal, Shell & Tool-Poisoning Guards (`CWE-918` / `CWE-89` / `CWE-22` / `CWE-78` / `CWE-20` / `CWE-1007`):** Flags unguarded dynamic `fetch(url)`, raw `.query(sql)`, uncontained filesystem path operations (`fs.*(path.join/resolve)`), shell-invoking `exec`/`eval`, hidden Unicode / `<IMPORTANT>` prompt-override tool poisoning, unvalidated tool schemas, and missing outbound PII/injection response scrubbing.
-6. **Client Config Validation:** Validates JSON syntax, warns on relative command paths (`./...`), non-TLS remote `http://` URLs, and plaintext secrets inside `env`.
+5. **SSRF, SQL, Path Traversal, Shell, Tool-Poisoning, Annotations & MCP App CSP (`CWE-918` / `CWE-89` / `CWE-22` / `CWE-78` / `CWE-20` / `CWE-284` / `CWE-693` / `CWE-1007`):** Flags unguarded dynamic `fetch(url)`, raw `.query(sql)`, uncontained filesystem path operations (`fs.*(path.join/resolve)`), shell-invoking `exec`/`eval`, hidden Unicode / `<IMPORTANT>` prompt-override tool poisoning, unvalidated tool schemas, missing outbound PII/injection response scrubbing, missing `ToolAnnotations` (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`), and permissive `ui://` MCP App `Content-Security-Policy` wildcards (`*`, `unsafe-eval`, `unsafe-inline`).
+6. **Client Config Validation & Lockfile Verification (`CWE-345`):** Validates JSON syntax, warns on relative command paths (`./...`), non-TLS remote `http://` URLs, and plaintext secrets inside `env`. With `--verify-lock [lockPath]`, verifies local or live `--probe` tools against `shipmcp-lock.json` (`supply-chain-manifest-drift`).
 
 When passed `--fix`, `shipmcp doctor --fix` applies safe, non-destructive, idempotent remediations without modifying your `.ts`/`.js` application code:
 - Creates or updates `.gitignore` to exclude `.env` and `.env.*` (while preserving `!.env.example`).
 - Creates `.env.example` documenting `TRANSPORT_MODE`, `PORT`, `POLAR_ORGANIZATION_ID`, `RATE_LIMIT_MAX`, `RATE_LIMIT_WINDOW_MS`, and `ALLOWED_ORIGINS`.
 - Generates `SHIPMCP_REMEDIATION.md` with an actionable checklist for any remaining code-level warnings or failures.
 
-When passed `--probe <url>`, `shipmcp doctor --probe <url> [--auth-token <token>] [--format json|sarif|html]` runs 8 live remote security & readiness probes against the endpoint (`HTTPS` transport, `/healthz` reachability & `<800ms` latency, unauthenticated `/mcp` gate, invalid token/license rejection, `OPTIONS` CORS origin reflection, rate-limit headers, `X-Powered-By` / `nosniff` header hygiene, and RFC 9728 OAuth discovery), plus authenticated `initialize` → `tools/list` live tool-poisoning (`CWE-1007`) and schema (`CWE-20`) inspection when `--auth-token` is provided.
+When passed `--probe <url>`, `shipmcp doctor --probe <url> [--auth-token <token>] [--format json|sarif|html]` runs live remote security & readiness probes against the endpoint (`HTTPS` transport, `/healthz` reachability & `<800ms` latency, unauthenticated `/mcp` gate, invalid token/license rejection, `OPTIONS` CORS origin reflection, rate-limit headers, `X-Powered-By` / `nosniff` header hygiene, RFC 9728 OAuth discovery, and RFC 8707 `resource` / DCR inspection when RFC 9728 metadata exists), plus authenticated `initialize` → `tools/list` live tool-poisoning (`CWE-1007`) and schema (`CWE-20`) inspection when `--auth-token` is provided.
 
 - **Exit code `0`**: Zero `FAIL` findings (CI-friendly with `--json`).
 - **Exit code `1`**: One or more `FAIL` findings.
+
+### `shipmcp lock [targetDir] [--probe <url>] [--auth-token <token>] [--out <file>] [--json]`
+
+Generates a deterministic canonical SHA-256 tool manifest lockfile (`shipmcp-lock.json` by default) from local `.ts`/`.js`/`.py` tool registrations or a live Streamable HTTP MCP server (`--probe`). Pair with `shipmcp doctor --verify-lock` in CI/CD to detect unauthorized tool additions, removals, or description/schema mutations (`CWE-345` / `OWASP-MCP-03`).
+
+### `shipmcp inventory [targetDir] [--config <path>] [--no-system] [--format text|json|html] [--json] [--strict]`
+
+Scans workspace client configs (`.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json`, plus repeatable `--config <path>`) and OS-level client configs (`claude-desktop`, `antigravity` unless `--no-system` is set) to list every configured MCP server and flag:
+
+- Unpinned `npx` / `uvx` packages (`@latest` or missing immutable `@version` / `==version`)
+- Dangerous shell wrappers (`sh -c`, `bash -c`, `cmd /c`)
+- Relative command/script paths (`./...`, `../...`)
+- Non-local unencrypted `http://` URLs
+- Plaintext secrets inside `env` or `headers`
+
+Use `--strict` to exit with code `1` whenever any `FAIL` / high-risk server or malformed config is found, and `--format html` for an XSS-safe standalone HTML inventory report.
 
 ### `shipmcp config --client <target> --transport <stdio|http> [options]`
 

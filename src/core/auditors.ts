@@ -125,7 +125,7 @@ export function isEnvFile(filePath: string): boolean {
   return (base === '.env' || base.startsWith('.env.')) && !isEnvExampleFile(filePath);
 }
 
-function maskSecret(raw: string): string {
+export function maskSecret(raw: string): string {
   const clean = raw.replace(/^['"`]|['"`]$/g, '');
   if (clean.length <= 10) return '***';
   return `${clean.slice(0, 7)}...${clean.slice(-4)}`;
@@ -324,41 +324,35 @@ function auditAuth(sourceFiles: ProjectFile[], hasHttpTransport: boolean): Audit
       combined,
     );
 
+  const findings: AuditFinding[] = [];
+
   if (hasHttpTransport && !hasAuthSignals) {
-    return [
-      {
-        id: 'auth-http-unauthenticated',
-        category: 'auth',
-        severity: 'FAIL',
-        title: 'Unauthenticated HTTP Endpoint',
-        message: 'HTTP transport detected without auth or license validation middleware.',
-        remediation:
-          'Require Authorization: Bearer or X-License-Key verification (e.g. Polar.sh license middleware) returning 401 on unauthorized requests.',
-        cwe: 'CWE-306',
-        owasp: 'OWASP-MCP-01',
-        proFeature: 'Polar / Dodo / OAuth 2.1 JWKS Auth + RBAC',
-      },
-    ];
-  }
-
-  if (!hasHttpTransport && !hasAuthSignals) {
-    return [
-      {
-        id: 'auth-missing-license',
-        category: 'auth',
-        severity: 'WARN',
-        title: 'No Auth or License Middleware',
-        message: 'No license or authentication middleware detected for commercial/remote distribution.',
-        remediation: 'Add Polar.sh license validation before exposing tools over remote HTTP.',
-        cwe: 'CWE-306',
-        owasp: 'OWASP-MCP-01',
-        proFeature: 'Polar / Dodo / OAuth 2.1 JWKS Auth + RBAC',
-      },
-    ];
-  }
-
-  return [
-    {
+    findings.push({
+      id: 'auth-http-unauthenticated',
+      category: 'auth',
+      severity: 'FAIL',
+      title: 'Unauthenticated HTTP Endpoint',
+      message: 'HTTP transport detected without auth or license validation middleware.',
+      remediation:
+        'Require Authorization: Bearer or X-License-Key verification (e.g. Polar.sh license middleware) returning 401 on unauthorized requests.',
+      cwe: 'CWE-306',
+      owasp: 'OWASP-MCP-01',
+      proFeature: 'Polar / Dodo / OAuth 2.1 JWKS Auth + RBAC',
+    });
+  } else if (!hasHttpTransport && !hasAuthSignals) {
+    findings.push({
+      id: 'auth-missing-license',
+      category: 'auth',
+      severity: 'WARN',
+      title: 'No Auth or License Middleware',
+      message: 'No license or authentication middleware detected for commercial/remote distribution.',
+      remediation: 'Add Polar.sh license validation before exposing tools over remote HTTP.',
+      cwe: 'CWE-306',
+      owasp: 'OWASP-MCP-01',
+      proFeature: 'Polar / Dodo / OAuth 2.1 JWKS Auth + RBAC',
+    });
+  } else {
+    findings.push({
       id: 'auth-ready',
       category: 'auth',
       severity: 'PASS',
@@ -366,8 +360,67 @@ function auditAuth(sourceFiles: ProjectFile[], hasHttpTransport: boolean): Audit
       message: 'Authentication / license verification signals detected.',
       cwe: 'CWE-306',
       owasp: 'OWASP-MCP-01',
-    },
-  ];
+    });
+  }
+
+  const hasOAuthOrJwks =
+    /\b(?:jwksUrl|createRemoteJWKSet|oauth-protected-resource|oauth-authorization-server|OAuthValidator|verifyHs256Jwt|verifyJwt|oauth2|jwks)\b/i.test(
+      combined,
+    );
+
+  if (!hasOAuthOrJwks) {
+    findings.push({
+      id: 'auth-oauth-rfc8707',
+      category: 'auth',
+      severity: 'PASS',
+      title: 'OAuth 2.1 RFC 8707 & DCR Check',
+      message: 'OAuth / JWKS auth not enabled (not applicable or using license-key auth).',
+      cwe: 'CWE-287',
+      owasp: 'OWASP-MCP-01',
+    });
+  } else {
+    const hasAudienceOrResourceCheck =
+      /\b(?:audience|claims\.aud|expectedAudience|resourceIndicator|rfc8707)\b|\baud\b\s*(?:===|!==|==)|resource\s*:\s*['"`]?https?:\/\//i.test(
+        combined,
+      );
+    const hasOpenDcr =
+      /(?:registration_endpoint|['"`]\/(?:oauth\/)?register['"`])/.test(combined) &&
+      !/\b(?:dcrAuth|requireDcrAuth|registrationAuth|authenticatedDcr)\b/i.test(combined);
+
+    if (!hasAudienceOrResourceCheck || hasOpenDcr) {
+      const reasons: string[] = [];
+      if (!hasAudienceOrResourceCheck) {
+        reasons.push('missing RFC 8707 audience/resource indicator validation');
+      }
+      if (hasOpenDcr) {
+        reasons.push('potential unauthenticated Dynamic Client Registration (DCR) endpoint');
+      }
+      findings.push({
+        id: 'auth-oauth-rfc8707',
+        category: 'auth',
+        severity: 'WARN',
+        title: 'OAuth RFC 8707 / DCR Binding Gap',
+        message: `OAuth / JWKS configuration detected with ${reasons.join(' and ')}.`,
+        remediation:
+          'Enforce RFC 8707 `resource` / JWT `aud` claim binding and disable or authenticate Dynamic Client Registration.',
+        cwe: 'CWE-287',
+        owasp: 'OWASP-MCP-01',
+        proFeature: 'Polar / Dodo / OAuth 2.1 JWKS Auth + RBAC',
+      });
+    } else {
+      findings.push({
+        id: 'auth-oauth-rfc8707',
+        category: 'auth',
+        severity: 'PASS',
+        title: 'OAuth 2.1 RFC 8707 & DCR Check',
+        message: 'OAuth / JWKS auth enforces audience/resource validation without open DCR.',
+        cwe: 'CWE-287',
+        owasp: 'OWASP-MCP-01',
+      });
+    }
+  }
+
+  return findings;
 }
 
 function auditRateLimitAndTimeouts(sourceFiles: ProjectFile[]): AuditFinding[] {
@@ -775,12 +828,133 @@ function auditSafetyGuards(sourceFiles: ProjectFile[]): AuditFinding[] {
         proFeature: 'src/guards/response-scrubber.ts (PII, Luhn, Secret & Injection Scrubber)',
       });
     }
+
+    const hasToolAnnotations =
+      /\bannotations\s*:|\b(?:readOnlyHint|destructiveHint|idempotentHint|openWorldHint|ToolAnnotations)\b/.test(
+        combined,
+      );
+    if (hasToolAnnotations) {
+      findings.push({
+        id: 'safety-tool-annotations',
+        category: 'safety',
+        severity: 'PASS',
+        title: 'MCP Tool Annotations',
+        message: 'Registered MCP tools declare ToolAnnotations safety hints (readOnlyHint / destructiveHint).',
+        cwe: 'CWE-284',
+        owasp: 'OWASP-MCP-05',
+      });
+    } else {
+      findings.push({
+        id: 'safety-tool-annotations',
+        category: 'safety',
+        severity: 'WARN',
+        title: 'Missing ToolAnnotations Hints',
+        message: 'MCP tool registrations omit ToolAnnotations (readOnlyHint, destructiveHint, idempotentHint, openWorldHint).',
+        remediation:
+          'Declare `annotations: { readOnlyHint, destructiveHint, idempotentHint, openWorldHint }` on tools so clients can gate mutating/external actions.',
+        cwe: 'CWE-284',
+        owasp: 'OWASP-MCP-05',
+      });
+    }
+  }
+
+  const mcpAppFiles = sourceFiles.filter((f) =>
+    /ui:\/\/|text\/html;\s*profile=mcp-app/i.test(f.content),
+  );
+  if (mcpAppFiles.length === 0) {
+    findings.push({
+      id: 'safety-mcp-app-csp',
+      category: 'safety',
+      severity: 'PASS',
+      title: 'MCP App CSP Guard',
+      message: 'No ui:// MCP App resources detected (CSP wildcard check not triggered).',
+      cwe: 'CWE-693',
+      owasp: 'OWASP-MCP-03',
+    });
+  } else {
+    const hasCspConfig =
+      /Content-Security-Policy|contentSecurityPolicy|\bcsp\s*:/i.test(combined);
+    let looseCspLocation: { file: string; line: number; detail: string } | null = null;
+
+    for (const file of sourceFiles) {
+      const lines = file.content.split(/\r?\n/);
+      for (let idx = 0; idx < lines.length; idx++) {
+        const line = lines[idx] ?? '';
+        const trimmed = line.trim();
+        if (trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('/*')) {
+          continue;
+        }
+        const isCspLine =
+          /Content-Security-Policy|contentSecurityPolicy|\b(?:default-src|script-src|style-src|connect-src|frame-ancestors|img-src|object-src|resourceDomains|connectDomains)\b/i.test(
+            line,
+          );
+        if (!isCspLine) continue;
+
+        if (/unsafe-eval|unsafe-inline/i.test(line)) {
+          looseCspLocation = {
+            file: file.path,
+            line: idx + 1,
+            detail: 'unsafe-eval / unsafe-inline directive in MCP App CSP',
+          };
+          break;
+        }
+        if (/(?:^|[\s:'"`,\[])\*+(?:$|[\s'"`,\]\;])/.test(line)) {
+          looseCspLocation = {
+            file: file.path,
+            line: idx + 1,
+            detail: 'wildcard (*) source in MCP App CSP',
+          };
+          break;
+        }
+      }
+      if (looseCspLocation) break;
+    }
+
+    if (!hasCspConfig) {
+      const firstApp = mcpAppFiles[0]!;
+      findings.push({
+        id: 'safety-mcp-app-csp',
+        category: 'safety',
+        severity: 'FAIL',
+        title: 'MCP App Missing Content-Security-Policy',
+        message: `MCP App resource detected in ${firstApp.path} without a Content-Security-Policy configuration.`,
+        file: firstApp.path,
+        remediation:
+          "Configure a strict Content-Security-Policy (e.g. `default-src 'self'; script-src 'self'; object-src 'none'`) without `*`, `unsafe-eval`, or `unsafe-inline`.",
+        cwe: 'CWE-693',
+        owasp: 'OWASP-MCP-03',
+      });
+    } else if (looseCspLocation) {
+      findings.push({
+        id: 'safety-mcp-app-csp',
+        category: 'safety',
+        severity: 'FAIL',
+        title: 'Permissive MCP App Content-Security-Policy',
+        message: `Detected ${looseCspLocation.detail} at ${looseCspLocation.file}:${looseCspLocation.line}.`,
+        file: looseCspLocation.file,
+        line: looseCspLocation.line,
+        remediation:
+          "Remove `*`, `unsafe-eval`, and `unsafe-inline` from MCP App CSP and restrict origins explicitly.",
+        cwe: 'CWE-693',
+        owasp: 'OWASP-MCP-03',
+      });
+    } else {
+      findings.push({
+        id: 'safety-mcp-app-csp',
+        category: 'safety',
+        severity: 'PASS',
+        title: 'MCP App CSP Guard',
+        message: 'MCP App resources enforce a strict Content-Security-Policy without wildcards or unsafe-eval/unsafe-inline.',
+        cwe: 'CWE-693',
+        owasp: 'OWASP-MCP-03',
+      });
+    }
   }
 
   return findings;
 }
 
-function isPlaintextSecretValue(value: string): boolean {
+export function isPlaintextSecretValue(value: string): boolean {
   if (PLACEHOLDER_HINT.test(value)) return false;
   return SECRET_PATTERNS.some((p) => {
     p.regex.lastIndex = 0;
@@ -788,7 +962,7 @@ function isPlaintextSecretValue(value: string): boolean {
   });
 }
 
-function isNonLocalInsecureHttp(urlValue: string): boolean {
+export function isNonLocalInsecureHttp(urlValue: string): boolean {
   try {
     const parsed = new URL(urlValue);
     if (parsed.protocol !== 'http:') return false;

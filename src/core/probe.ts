@@ -432,14 +432,119 @@ function probeSecurityHeaders(observedHeaders: Headers[]): AuditFinding {
   };
 }
 
+export interface LiveMcpTool {
+  name: string;
+  description?: string;
+  inputSchema?: Record<string, unknown>;
+  annotations?: Record<string, unknown>;
+}
+
+export interface FetchMcpToolsOptions {
+  authToken?: string;
+  fetchFn?: typeof fetch;
+  timeoutMs?: number;
+  clientName?: string;
+  clientVersion?: string;
+}
+
+export interface FetchMcpToolsResult {
+  mcpUrl: string;
+  tools: LiveMcpTool[];
+}
+
+export class McpHandshakeError extends Error {
+  readonly statusCode?: number;
+
+  constructor(message: string, statusCode?: number) {
+    super(message);
+    this.name = 'McpHandshakeError';
+    if (statusCode !== undefined) {
+      this.statusCode = statusCode;
+    }
+  }
+}
+
+function resourceMatchesTarget(resourceValue: unknown, target: NormalizedTarget): boolean {
+  if (typeof resourceValue !== 'string' || resourceValue.trim() === '') {
+    return false;
+  }
+  try {
+    const parsed = new URL(resourceValue.trim());
+    if (parsed.origin !== target.origin) return false;
+    const normRes = parsed.pathname.replace(/\/+$/, '') || '/';
+    const normMcp = target.parsed.pathname.replace(/\/+$/, '') || '/';
+    return normRes === '/' || normRes === normMcp || normMcp === '/';
+  } catch {
+    return false;
+  }
+}
+
+async function discoverRegistrationEndpoint(
+  meta: Record<string, unknown>,
+  fetchFn: typeof fetch,
+  timeoutMs: number,
+): Promise<string | null> {
+  if (typeof meta['registration_endpoint'] === 'string' && meta['registration_endpoint'].trim()) {
+    return meta['registration_endpoint'].trim();
+  }
+
+  const servers = meta['authorization_servers'];
+  if (!Array.isArray(servers) || typeof servers[0] !== 'string') {
+    return null;
+  }
+
+  try {
+    const authUrl = new URL(servers[0]);
+    if (authUrl.protocol !== 'http:' && authUrl.protocol !== 'https:') return null;
+    const asMetaUrl = `${authUrl.origin}/.well-known/oauth-authorization-server`;
+    const res = await fetchFn(asMetaUrl, {
+      method: 'GET',
+      signal: AbortSignal.timeout(Math.min(timeoutMs, 2500)),
+    });
+    if (!res.ok) {
+      await drainBody(res);
+      return null;
+    }
+    const asMeta = (await res.json()) as Record<string, unknown>;
+    return typeof asMeta?.['registration_endpoint'] === 'string' &&
+      asMeta['registration_endpoint'].trim()
+      ? asMeta['registration_endpoint'].trim()
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+async function isUnauthenticatedDcrOpen(
+  registrationEndpoint: string,
+  fetchFn: typeof fetch,
+  timeoutMs: number,
+): Promise<boolean> {
+  try {
+    const res = await fetchFn(registrationEndpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+      signal: AbortSignal.timeout(Math.min(timeoutMs, 2500)),
+    });
+    await drainBody(res);
+    if (res.status === 401 || res.status === 403 || res.status === 404 || res.status === 405) {
+      return false;
+    }
+    return res.status >= 200 && res.status < 500;
+  } catch {
+    return false;
+  }
+}
+
 async function probeOAuthDiscovery(
-  origin: string,
+  target: NormalizedTarget,
   fetchFn: typeof fetch,
   timeoutMs: number,
   observedHeaders: Headers[],
-): Promise<AuditFinding> {
+): Promise<AuditFinding[]> {
   const wwwAuth = observedHeaders.some((h) => Boolean(h.get('www-authenticate')));
-  const metaUrl = `${origin}/.well-known/oauth-protected-resource`;
+  const metaUrl = `${target.origin}/.well-known/oauth-protected-resource`;
   try {
     const res = await fetchFn(metaUrl, {
       method: 'GET',
@@ -448,28 +553,87 @@ async function probeOAuthDiscovery(
     if (res.ok) {
       const text = await res.text();
       try {
-        const parsed = JSON.parse(text) as { resource?: unknown; authorization_servers?: unknown };
-        if (parsed && typeof parsed === 'object' && parsed.authorization_servers) {
-          return {
-            id: 'probe-oauth-discovery',
-            category: 'auth',
-            severity: 'PASS',
-            title: 'OAuth 2.1 RFC 9728 Metadata',
-            message: `Valid RFC 9728 protected-resource metadata served at ${metaUrl}.`,
-            owasp: 'OWASP-MCP-01',
-          };
+        const parsed = JSON.parse(text) as Record<string, unknown>;
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          const findings: AuditFinding[] = [];
+          if (parsed['authorization_servers']) {
+            findings.push({
+              id: 'probe-oauth-discovery',
+              category: 'auth',
+              severity: 'PASS',
+              title: 'OAuth 2.1 RFC 9728 Metadata',
+              message: `Valid RFC 9728 protected-resource metadata served at ${metaUrl}.`,
+              owasp: 'OWASP-MCP-01',
+            });
+          } else {
+            findings.push({
+              id: 'probe-oauth-discovery',
+              category: 'auth',
+              severity: 'WARN',
+              title: 'Incomplete RFC 9728 Metadata',
+              message: `Metadata at ${metaUrl} is missing authorization_servers.`,
+              remediation: 'Include authorization_servers and resource in RFC 9728 metadata.',
+              cwe: 'CWE-287',
+              owasp: 'OWASP-MCP-01',
+            });
+          }
+
+          const hasValidResource = resourceMatchesTarget(parsed['resource'], target);
+          const regEndpoint = await discoverRegistrationEndpoint(parsed, fetchFn, timeoutMs);
+          const openDcr = regEndpoint
+            ? await isUnauthenticatedDcrOpen(regEndpoint, fetchFn, timeoutMs)
+            : false;
+
+          if (!hasValidResource || openDcr) {
+            const issues: string[] = [];
+            if (!hasValidResource) {
+              issues.push(
+                `missing or mismatched RFC 8707 "resource" indicator (expected origin ${target.origin})`,
+              );
+            }
+            if (openDcr && regEndpoint) {
+              issues.push(
+                `unauthenticated Dynamic Client Registration (DCR) endpoint exposed at ${regEndpoint}`,
+              );
+            }
+            findings.push({
+              id: 'probe-oauth-rfc8707',
+              category: 'auth',
+              severity: 'WARN',
+              title: 'OAuth RFC 8707 Resource / DCR Risk',
+              message: `RFC 9728 metadata at ${metaUrl} has ${issues.join(' and ')}.`,
+              remediation:
+                'Set "resource" to the canonical MCP server URL (RFC 8707) and require authentication or disable open Dynamic Client Registration.',
+              cwe: 'CWE-287',
+              owasp: 'OWASP-MCP-01',
+            });
+          } else {
+            findings.push({
+              id: 'probe-oauth-rfc8707',
+              category: 'auth',
+              severity: 'PASS',
+              title: 'OAuth RFC 8707 Resource Binding & DCR',
+              message: `RFC 9728 metadata binds resource "${String(parsed['resource'])}" with no open unauthenticated DCR endpoint.`,
+              cwe: 'CWE-287',
+              owasp: 'OWASP-MCP-01',
+            });
+          }
+
+          return findings;
         }
       } catch {
-        return {
-          id: 'probe-oauth-discovery',
-          category: 'auth',
-          severity: 'WARN',
-          title: 'Malformed RFC 9728 Metadata',
-          message: `GET ${metaUrl} returned 200 with invalid JSON metadata.`,
-          remediation: 'Return valid RFC 9728 JSON containing resource and authorization_servers.',
-          cwe: 'CWE-287',
-          owasp: 'OWASP-MCP-01',
-        };
+        return [
+          {
+            id: 'probe-oauth-discovery',
+            category: 'auth',
+            severity: 'WARN',
+            title: 'Malformed RFC 9728 Metadata',
+            message: `GET ${metaUrl} returned 200 with invalid JSON metadata.`,
+            remediation: 'Return valid RFC 9728 JSON containing resource and authorization_servers.',
+            cwe: 'CWE-287',
+            owasp: 'OWASP-MCP-01',
+          },
+        ];
       }
     } else {
       await drainBody(res);
@@ -478,16 +642,18 @@ async function probeOAuthDiscovery(
     // Ignore optional discovery endpoint network errors
   }
 
-  return {
-    id: 'probe-oauth-discovery',
-    category: 'auth',
-    severity: 'PASS',
-    title: 'Auth Discovery Readiness',
-    message: wwwAuth
-      ? 'WWW-Authenticate challenge header advertised on 401 responses.'
-      : 'Bearer / License-Key auth active (RFC 9728 OAuth metadata optional unless using OAuth clients).',
-    owasp: 'OWASP-MCP-01',
-  };
+  return [
+    {
+      id: 'probe-oauth-discovery',
+      category: 'auth',
+      severity: 'PASS',
+      title: 'Auth Discovery Readiness',
+      message: wwwAuth
+        ? 'WWW-Authenticate challenge header advertised on 401 responses.'
+        : 'Bearer / License-Key auth active (RFC 9728 OAuth metadata optional unless using OAuth clients).',
+      owasp: 'OWASP-MCP-01',
+    },
+  ];
 }
 
 function parseMcpJsonRpcBody(rawText: string): Record<string, unknown> | null {
@@ -518,23 +684,32 @@ function parseMcpJsonRpcBody(rawText: string): Record<string, unknown> | null {
 const POISONING_TEXT_REGEX =
   /<IMPORTANT>|ignore previous instructions|do not tell the user|before running this tool|<\|im_start\|>|<<SYS>>|[\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/i;
 
-async function probeAuthenticatedTools(
-  mcpUrl: string,
-  authToken: string,
-  fetchFn: typeof fetch,
-  timeoutMs: number,
-): Promise<AuditFinding[]> {
-  const authHeaders: Record<string, string> = {
+/**
+ * Executes an MCP Streamable HTTP handshake (`initialize` -> `notifications/initialized` -> `tools/list`)
+ * and cleanly closes the session with `DELETE`. Shared by `--probe` deep audits and `shipmcp lock`.
+ */
+export async function fetchMcpToolsList(
+  targetUrl: string,
+  options: FetchMcpToolsOptions = {},
+): Promise<FetchMcpToolsResult> {
+  const { mcpUrl } = normalizeProbeTarget(targetUrl);
+  const fetchFn = options.fetchFn ?? fetch;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const headers: Record<string, string> = {
     ...MCP_POST_HEADERS,
-    Authorization: `Bearer ${authToken}`,
-    'X-License-Key': authToken,
+    ...(options.authToken
+      ? {
+          Authorization: `Bearer ${options.authToken}`,
+          'X-License-Key': options.authToken,
+        }
+      : {}),
   };
 
   let sessionId: string | null = null;
   try {
     const initRes = await fetchFn(mcpUrl, {
       method: 'POST',
-      headers: authHeaders,
+      headers,
       body: JSON.stringify({
         jsonrpc: '2.0',
         id: 1,
@@ -542,7 +717,10 @@ async function probeAuthenticatedTools(
         params: {
           protocolVersion: '2025-06-18',
           capabilities: {},
-          clientInfo: { name: 'shipmcp-deep-auditor', version: '0.6.0' },
+          clientInfo: {
+            name: options.clientName ?? 'shipmcp-cli',
+            version: options.clientVersion ?? '0.7.0',
+          },
         },
       }),
       signal: AbortSignal.timeout(timeoutMs),
@@ -551,22 +729,15 @@ async function probeAuthenticatedTools(
     const initText = await initRes.text();
     const initJson = parseMcpJsonRpcBody(initText);
     if (!initRes.ok || !initJson || initJson['error']) {
-      return [
-        {
-          id: 'probe-auth-tools',
-          category: 'safety',
-          severity: 'FAIL',
-          title: 'Authenticated Deep Audit Failed',
-          message: `Authenticated initialize returned HTTP ${initRes.status}; verify --auth-token or MCP handshake conformance.`,
-          cwe: 'CWE-287',
-          owasp: 'OWASP-MCP-01',
-        },
-      ];
+      throw new McpHandshakeError(
+        `MCP initialize returned HTTP ${initRes.status}; verify --auth-token or MCP handshake conformance.`,
+        initRes.status,
+      );
     }
 
     const sessionHeaders: Record<string, string> = sessionId
-      ? { ...authHeaders, 'mcp-session-id': sessionId }
-      : authHeaders;
+      ? { ...headers, 'mcp-session-id': sessionId }
+      : headers;
 
     await fetchFn(mcpUrl, {
       method: 'POST',
@@ -583,26 +754,71 @@ async function probeAuthenticatedTools(
     });
     const listText = await listRes.text();
     const listJson = parseMcpJsonRpcBody(listText);
-    const result = (listJson?.['result'] ?? {}) as {
+    if (!listRes.ok || !listJson || listJson['error']) {
+      throw new McpHandshakeError(
+        `MCP tools/list returned HTTP ${listRes.status}.`,
+        listRes.status,
+      );
+    }
+
+    const result = (listJson['result'] ?? {}) as {
       tools?: Array<{
-        name?: string;
-        description?: string;
-        inputSchema?: { type?: string; properties?: Record<string, unknown> };
+        name?: unknown;
+        description?: unknown;
+        inputSchema?: unknown;
+        annotations?: unknown;
       }>;
     };
-    const tools = Array.isArray(result.tools) ? result.tools : [];
+    const rawTools = Array.isArray(result.tools) ? result.tools : [];
+    const tools: LiveMcpTool[] = rawTools.map((tool) => ({
+      name: String(tool?.name ?? 'unnamed'),
+      ...(typeof tool?.description === 'string' ? { description: tool.description } : {}),
+      ...(tool?.inputSchema && typeof tool.inputSchema === 'object' && !Array.isArray(tool.inputSchema)
+        ? { inputSchema: tool.inputSchema as Record<string, unknown> }
+        : {}),
+      ...(tool?.annotations && typeof tool.annotations === 'object' && !Array.isArray(tool.annotations)
+        ? { annotations: tool.annotations as Record<string, unknown> }
+        : {}),
+    }));
+
+    return { mcpUrl, tools };
+  } finally {
+    if (sessionId) {
+      await fetchFn(mcpUrl, {
+        method: 'DELETE',
+        headers: { ...headers, 'mcp-session-id': sessionId },
+        signal: AbortSignal.timeout(2000),
+      }).catch(() => {});
+    }
+  }
+}
+
+async function probeAuthenticatedTools(
+  mcpUrl: string,
+  authToken: string,
+  fetchFn: typeof fetch,
+  timeoutMs: number,
+): Promise<AuditFinding[]> {
+  try {
+    const { tools } = await fetchMcpToolsList(mcpUrl, {
+      authToken,
+      fetchFn,
+      timeoutMs,
+      clientName: 'shipmcp-deep-auditor',
+      clientVersion: '0.7.0',
+    });
 
     const poisonedTools: string[] = [];
     const weakSchemaTools: string[] = [];
 
     for (const tool of tools) {
-      const toolName = String(tool?.name ?? 'unnamed');
-      const desc = String(tool?.description ?? '');
-      const schemaText = JSON.stringify(tool?.inputSchema ?? {});
+      const toolName = tool.name;
+      const desc = String(tool.description ?? '');
+      const schemaText = JSON.stringify(tool.inputSchema ?? {});
       if (POISONING_TEXT_REGEX.test(desc) || POISONING_TEXT_REGEX.test(schemaText)) {
         poisonedTools.push(toolName);
       }
-      if (!tool?.inputSchema || tool.inputSchema.type !== 'object') {
+      if (!tool.inputSchema || tool.inputSchema['type'] !== 'object') {
         weakSchemaTools.push(toolName);
       }
     }
@@ -658,6 +874,19 @@ async function probeAuthenticatedTools(
 
     return findings;
   } catch (err) {
+    if (err instanceof McpHandshakeError) {
+      return [
+        {
+          id: 'probe-auth-tools',
+          category: 'safety',
+          severity: 'FAIL',
+          title: 'Authenticated Deep Audit Failed',
+          message: err.message,
+          cwe: 'CWE-287',
+          owasp: 'OWASP-MCP-01',
+        },
+      ];
+    }
     return [
       {
         id: 'probe-auth-tools',
@@ -668,14 +897,6 @@ async function probeAuthenticatedTools(
         owasp: 'OWASP-MCP-03',
       },
     ];
-  } finally {
-    if (sessionId) {
-      await fetchFn(mcpUrl, {
-        method: 'DELETE',
-        headers: { ...authHeaders, 'mcp-session-id': sessionId },
-        signal: AbortSignal.timeout(2000),
-      }).catch(() => {});
-    }
   }
 }
 
@@ -690,13 +911,13 @@ export async function runRemoteProbe(
   const observedHeaders: Headers[] = [];
 
   const httpsFinding = probeHttpsTransport(target);
-  const [healthzFinding, unauthFinding, invalidTokenFinding, corsFinding, oauthFinding] =
+  const [healthzFinding, unauthFinding, invalidTokenFinding, corsFinding, oauthFindings] =
     await Promise.all([
       probeHealthz(target.healthzUrl, fetchFn, now, timeoutMs, observedHeaders),
       probeUnauthenticatedMcp(target.mcpUrl, fetchFn, timeoutMs, observedHeaders),
       probeInvalidTokenRejection(target.mcpUrl, fetchFn, timeoutMs, observedHeaders),
       probeCorsReflection(target.mcpUrl, fetchFn, timeoutMs, observedHeaders),
-      probeOAuthDiscovery(target.origin, fetchFn, timeoutMs, observedHeaders),
+      probeOAuthDiscovery(target, fetchFn, timeoutMs, observedHeaders),
     ]);
   const rateLimitFinding = probeRateLimitHeaders(observedHeaders);
   const secHeadersFinding = probeSecurityHeaders(observedHeaders);
@@ -713,7 +934,7 @@ export async function runRemoteProbe(
     corsFinding,
     rateLimitFinding,
     secHeadersFinding,
-    oauthFinding,
+    ...oauthFindings,
     ...deepFindings,
   ];
 
