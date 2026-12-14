@@ -192,7 +192,7 @@ export function validateProxyUpstreamUrl(rawUrl: string, allowLocal = false): UR
   return parsed;
 }
 
-async function verifyUpstreamDnsNotPrivate(parsed: URL, allowLocal: boolean): Promise<void> {
+export async function verifyUpstreamDnsNotPrivate(parsed: URL, allowLocal: boolean): Promise<void> {
   if (allowLocal) return;
   const host = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase();
   if (net.isIP(host) !== 0) return;
