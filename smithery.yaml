@@ -1,0 +1,30 @@
+startCommand:
+  type: stdio
+  configSchema:
+    type: object
+    properties:
+      rootDir:
+        type: string
+        description: Optional workspace root directory to confine local repo and lockfile audits.
+      allowLocal:
+        type: boolean
+        default: false
+        description: Allow probe_endpoint and verify_lock to target localhost or private network addresses.
+  commandFunction: |-
+    (config) => {
+      const args = ['-y', 'shipmcp-cli', 'mcp'];
+      if (config && typeof config.rootDir === 'string' && config.rootDir.trim()) {
+        args.push('--root', config.rootDir.trim());
+      }
+      if (config && config.allowLocal === true) {
+        args.push('--allow-local');
+      }
+      return {
+        command: 'npx',
+        args,
+        env: {},
+      };
+    }
+  exampleConfig:
+    rootDir: "."
+    allowLocal: false

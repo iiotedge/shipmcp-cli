@@ -356,4 +356,30 @@ describe('shipmcp mcp stdio server', () => {
     assert.equal(rpcLines[0]!.result.protocolVersion, '2025-06-18');
     assert.equal(rpcLines[1]!.result.tools?.length, 4);
   });
+
+  it('keeps package.json, server.json, and glama.json registry manifests valid and aligned', () => {
+    const cliRoot = path.resolve(import.meta.dirname, '..');
+    const pkg = JSON.parse(fs.readFileSync(path.join(cliRoot, 'package.json'), 'utf8')) as {
+      name: string;
+      mcpName?: string;
+      version: string;
+    };
+    const serverJson = JSON.parse(fs.readFileSync(path.join(cliRoot, 'server.json'), 'utf8')) as {
+      name: string;
+      version: string;
+      packages: Array<{ identifier: string; version: string; transport: { type: string } }>;
+    };
+    const glamaJson = JSON.parse(fs.readFileSync(path.join(cliRoot, 'glama.json'), 'utf8')) as {
+      maintainers: string[];
+    };
+    const smitheryYaml = fs.readFileSync(path.join(cliRoot, 'smithery.yaml'), 'utf8');
+
+    assert.equal(pkg.mcpName, serverJson.name);
+    assert.equal(serverJson.version, pkg.version);
+    assert.equal(serverJson.packages[0]?.identifier, pkg.name);
+    assert.equal(serverJson.packages[0]?.version, pkg.version);
+    assert.equal(serverJson.packages[0]?.transport.type, 'stdio');
+    assert.ok(glamaJson.maintainers.includes('S-8506'));
+    assert.match(smitheryYaml, /shipmcp-cli/);
+  });
 });

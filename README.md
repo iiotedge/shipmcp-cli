@@ -32,6 +32,9 @@ npx shipmcp-cli proxy --upstream https://my-mcp.fly.dev/mcp --verify-lock ./ship
 # Scan workspace & client configs for shadow MCP servers, unpinned npx/uvx, shell wrappers & plaintext secrets
 npx shipmcp-cli inventory --strict
 
+# Run ShipMCP itself as a read-only stdio MCP server (for Claude, Cursor, VS Code & Antigravity)
+npx -y shipmcp-cli mcp
+
 # 2. Generate MCP config for Cursor, Claude Desktop, Claude Code, VS Code, or Antigravity
 npx shipmcp-cli config --client cursor --transport http --name my-mcp --url https://my-mcp.fly.dev/mcp
 
@@ -66,6 +69,49 @@ When passed `--probe <url>`, `shipmcp doctor --probe <url> [--auth-token <token>
 
 - **Exit code `0`**: Zero `FAIL` findings (CI-friendly with `--json`).
 - **Exit code `1`**: One or more `FAIL` findings.
+
+### `shipmcp mcp [--root <dir>] [--allow-local] [--allow-outside-root]`
+
+Starts a zero-dependency, read-only **MCP stdio server** exposing four security and configuration tools (all annotated with `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`):
+
+- `audit_repo` — Audits a local MCP repository (`targetDir`, optional `configPath`, `json` or `sarif` `2.1.0` output), confined to `--root` (`CWE-22` traversal protection).
+- `probe_endpoint` — Audits a remote MCP HTTPS endpoint for TLS, `401` gates, CORS hygiene, rate limits, RFC 9728 / RFC 8707 metadata, and live `tools/list` poisoning (SSRF-guarded unless `--allow-local`).
+- `generate_config` — Generates read-only client configs for Claude Desktop, Claude Code, Cursor, VS Code, and Antigravity without modifying files on disk.
+- `verify_lock` — Verifies SHA-256 `shipmcp-lock.json` integrity locally or against a remote `--probe` URL.
+
+#### Connect from AI Clients
+
+**Claude Code (CLI):**
+```bash
+claude mcp add shipmcp -- npx -y shipmcp-cli mcp
+```
+
+**Claude Desktop (`claude_desktop_config.json`), Cursor (`.cursor/mcp.json`), Claude Code (`.mcp.json`), & Antigravity (`~/.gemini/antigravity/mcp_config.json`):**
+```json
+{
+  "mcpServers": {
+    "shipmcp": {
+      "command": "npx",
+      "args": ["-y", "shipmcp-cli", "mcp"]
+    }
+  }
+}
+```
+
+**VS Code (`.vscode/mcp.json`):**
+```json
+{
+  "servers": {
+    "shipmcp": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "shipmcp-cli", "mcp"]
+    }
+  }
+}
+```
+
+> Registry & marketplace manifests (`server.json` for the Official MCP Registry, `smithery.yaml`, and `glama.json`) are included at the package root.
 
 ### `shipmcp lock [targetDir] [--probe <url>] [--auth-token <token>] [--out <file>] [--json]`
 
