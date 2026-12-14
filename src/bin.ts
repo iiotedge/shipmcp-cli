@@ -7,6 +7,7 @@ import { runGenerateCommand } from './commands/generate.js';
 import { runInitCommand } from './commands/init.js';
 import { runInventoryCommand } from './commands/inventory.js';
 import { runLockCommand } from './commands/lock.js';
+import { runProxyCommand } from './commands/proxy.js';
 
 function getCliVersion(): string {
   try {
@@ -27,6 +28,7 @@ function printUsage(): void {
       'Usage:',
       '  shipmcp doctor [targetDir] [--config <path>] [--probe <url>] [--auth-token <token>] [--verify-lock [lockPath]] [--fix] [--format text|json|sarif|html] [--json]',
       '  shipmcp lock [targetDir] [--probe <url>] [--auth-token <token>] [--out <file>] [--json]',
+      '  shipmcp proxy --upstream <https-url> [--port 8787] [--host 127.0.0.1] [--auth-token <upstream-bearer>] [--client-token <local-bearer>] [--verify-lock <lock.json>] [--max-response-chars 32768] [--max-repeats 5] [--allow-local]',
       '  shipmcp inventory [targetDir] [--config <path>] [--no-system] [--format text|json|html] [--json] [--strict]',
       '  shipmcp config --client <claude-desktop|claude-code|cursor|vscode|antigravity> --transport <stdio|http> [--name <srv>] [--url <url>] [--cmd <cmd>] [--write]',
       '  shipmcp init [dir] [--name <srv>]',
@@ -61,6 +63,8 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
         return await runDoctorCommand(rest);
       case 'lock':
         return await runLockCommand(rest);
+      case 'proxy':
+        return await runProxyCommand(rest);
       case 'inventory':
         return runInventoryCommand(rest);
       case 'config':

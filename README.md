@@ -26,6 +26,9 @@ npx shipmcp-cli doctor --probe https://my-mcp.fly.dev/mcp --auth-token "$MCP_TOK
 npx shipmcp-cli lock
 npx shipmcp-cli doctor --verify-lock
 
+# Run a local MCP Security Gateway Proxy in front of a remote MCP server
+npx shipmcp-cli proxy --upstream https://my-mcp.fly.dev/mcp --verify-lock ./shipmcp-lock.json --client-token "$LOCAL_TOKEN"
+
 # Scan workspace & client configs for shadow MCP servers, unpinned npx/uvx, shell wrappers & plaintext secrets
 npx shipmcp-cli inventory --strict
 
@@ -59,14 +62,25 @@ When passed `--fix`, `shipmcp doctor --fix` applies safe, non-destructive, idemp
 - Creates `.env.example` documenting `TRANSPORT_MODE`, `PORT`, `POLAR_ORGANIZATION_ID`, `RATE_LIMIT_MAX`, `RATE_LIMIT_WINDOW_MS`, and `ALLOWED_ORIGINS`.
 - Generates `SHIPMCP_REMEDIATION.md` with an actionable checklist for any remaining code-level warnings or failures.
 
-When passed `--probe <url>`, `shipmcp doctor --probe <url> [--auth-token <token>] [--format json|sarif|html]` runs live remote security & readiness probes against the endpoint (`HTTPS` transport, `/healthz` reachability & `<800ms` latency, unauthenticated `/mcp` gate, invalid token/license rejection, `OPTIONS` CORS origin reflection, rate-limit headers, `X-Powered-By` / `nosniff` header hygiene, RFC 9728 OAuth discovery, and RFC 8707 `resource` / DCR inspection when RFC 9728 metadata exists), plus authenticated `initialize` → `tools/list` live tool-poisoning (`CWE-1007`) and schema (`CWE-20`) inspection when `--auth-token` is provided.
+When passed `--probe <url>`, `shipmcp doctor --probe <url> [--auth-token <token>] [--format json|sarif|html]` runs live remote security & readiness probes against the endpoint (`HTTPS` transport, `/healthz` reachability & `<800ms` latency, unauthenticated `/mcp` gate, invalid token/license rejection, `OPTIONS` CORS origin reflection, rate-limit headers, `X-Powered-By` / `nosniff` header hygiene, RFC 9728 OAuth discovery, and RFC 8707 `resource` / DCR inspection when RFC 9728 metadata exists), plus authenticated `initialize` → `tools/list` live tool-poisoning (`CWE-1007`), schema (`CWE-20`), and context-window token-bloat (`OWASP-MCP-06`, warning above `2500` estimated tokens) inspection when `--auth-token` is provided.
 
 - **Exit code `0`**: Zero `FAIL` findings (CI-friendly with `--json`).
 - **Exit code `1`**: One or more `FAIL` findings.
 
 ### `shipmcp lock [targetDir] [--probe <url>] [--auth-token <token>] [--out <file>] [--json]`
 
-Generates a deterministic canonical SHA-256 tool manifest lockfile (`shipmcp-lock.json` by default) from local `.ts`/`.js`/`.py` tool registrations or a live Streamable HTTP MCP server (`--probe`). Pair with `shipmcp doctor --verify-lock` in CI/CD to detect unauthorized tool additions, removals, or description/schema mutations (`CWE-345` / `OWASP-MCP-03`).
+Generates a deterministic canonical SHA-256 tool manifest lockfile (`shipmcp-lock.json` by default) from local `.ts`/`.js`/`.py` tool registrations or a live Streamable HTTP MCP server (`--probe`), including `estimatedTokens` and `verboseTools` (>500 tokens per tool). Pair with `shipmcp doctor --verify-lock` in CI/CD or `shipmcp proxy --verify-lock` at runtime to detect unauthorized tool additions, removals, or description/schema mutations (`CWE-345` / `OWASP-MCP-03`).
+
+### `shipmcp proxy --upstream <https-url> [--port 8787] [--host 127.0.0.1] [--auth-token <upstream-bearer>] [--client-token <local-bearer>] [--verify-lock <lock.json>] [--max-response-chars 32768] [--max-repeats 5] [--allow-local]`
+
+Runs a local MCP Security Gateway Proxy (`/healthz` and `/mcp`) in front of a remote Streamable HTTP MCP server:
+
+- **SSRF Upstream Validation:** Blocks `http://`, private/RFC1918, loopback, cloud metadata (`169.254.169.254`), and internal hostnames unless `--allow-local` is explicitly passed.
+- **Local Client Auth Gate:** Enforces optional `--client-token` (`401 Unauthorized` when missing or invalid) without leaking it to upstream.
+- **Rug-Pull Fail-Closed Lock Verification (`-32001 TOOL_MANIFEST_RUG_PULL`):** Verifies upstream `tools/list` responses against `--verify-lock` SHA-256 manifest.
+- **Inbound CWE-1007 & Prototype Pollution Filter:** Blocks `tools/call` payloads containing `<IMPORTANT>` / prompt-override directives, zero-width or bidi Unicode, or `__proto__`.
+- **Agent Loop Breaker (`-32002 AGENT_LOOP_DETECTED`):** Blocks per-caller identical consecutive `tools/call` invocations exceeding `--max-repeats`.
+- **Response Size Cap:** Truncates oversized `tools/call` text outputs to `--max-response-chars`.
 
 ### `shipmcp inventory [targetDir] [--config <path>] [--no-system] [--format text|json|html] [--json] [--strict]`
 

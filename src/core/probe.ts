@@ -6,6 +6,7 @@ import {
   type AuditSummary,
   type CheckSeverity,
 } from './auditors.js';
+import { estimateToolsTokenCost } from './manifest-lock.js';
 
 export interface RemoteProbeOptions {
   fetchFn?: typeof fetch;
@@ -656,7 +657,7 @@ async function probeOAuthDiscovery(
   ];
 }
 
-function parseMcpJsonRpcBody(rawText: string): Record<string, unknown> | null {
+export function parseMcpJsonRpcBody(rawText: string): Record<string, unknown> | null {
   const trimmed = rawText.trim();
   if (!trimmed) return null;
   if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
@@ -681,7 +682,7 @@ function parseMcpJsonRpcBody(rawText: string): Record<string, unknown> | null {
   return null;
 }
 
-const POISONING_TEXT_REGEX =
+export const POISONING_TEXT_REGEX =
   /<IMPORTANT>|ignore previous instructions|do not tell the user|before running this tool|<\|im_start\|>|<<SYS>>|[\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/i;
 
 /**
@@ -869,6 +870,34 @@ async function probeAuthenticatedTools(
         message: `All ${tools.length} exposed tool(s) declare valid JSON object inputSchema contracts.`,
         cwe: 'CWE-20',
         owasp: 'OWASP-MCP-03',
+      });
+    }
+
+    const tokenCost = estimateToolsTokenCost(tools);
+    if (tokenCost.estimatedTokens > 2500) {
+      const verboseHint =
+        tokenCost.verboseTools.length > 0
+          ? ` Verbose tools (>500 tokens): ${tokenCost.verboseTools.join(', ')}.`
+          : '';
+      findings.push({
+        id: 'probe-live-token-bloat',
+        category: 'safety',
+        severity: 'WARN',
+        title: 'Context Window Token Bloat',
+        message: `tools/list payload consumes ~${tokenCost.estimatedTokens} estimated tokens across ${tokenCost.toolCount} tool(s) (${tokenCost.totalChars} chars; > 2500 threshold).${verboseHint}`,
+        remediation:
+          'Enable Virtual MCP scoped tools/list filtering or trim verbose tool descriptions and schemas to reduce context-window bloat.',
+        cwe: 'CWE-400',
+        owasp: 'OWASP-MCP-06',
+      });
+    } else {
+      findings.push({
+        id: 'probe-live-token-bloat',
+        category: 'safety',
+        severity: 'PASS',
+        title: 'Context Window Token Budget',
+        message: `tools/list payload uses ~${tokenCost.estimatedTokens} estimated tokens across ${tokenCost.toolCount} tool(s) (${tokenCost.totalChars} chars; <= 2500 threshold).`,
+        owasp: 'OWASP-MCP-06',
       });
     }
 

@@ -129,8 +129,12 @@ export async function runLockCommand(argv: string[]): Promise<number> {
     `Lockfile: ${result.lockPath}`,
     `Source:   ${result.lockfile.source.type} (${result.lockfile.source.target})`,
     `Root SHA: ${result.lockfile.manifestSha256}`,
-    `Tools:    ${result.lockfile.toolCount}`,
+    `Tools:    ${result.lockfile.toolCount} (~${result.lockfile.estimatedTokens} est. tokens)`,
   ];
+
+  if (result.lockfile.verboseTools.length > 0) {
+    lines.push(`Verbose:  ${result.lockfile.verboseTools.join(', ')} (>500 tokens each)`);
+  }
 
   if (result.lockfile.tools.length > 0) {
     lines.push('');

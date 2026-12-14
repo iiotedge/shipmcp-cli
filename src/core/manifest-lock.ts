@@ -17,11 +17,20 @@ export interface CanonicalMcpTool {
   sha256: string;
 }
 
+export interface ToolsTokenCostEstimate {
+  totalChars: number;
+  estimatedTokens: number;
+  toolCount: number;
+  verboseTools: string[];
+}
+
 export interface CanonicalToolsManifest {
   schemaVersion: 1;
   algorithm: 'sha256';
   manifestSha256: string;
   toolCount: number;
+  estimatedTokens: number;
+  verboseTools: string[];
   tools: CanonicalMcpTool[];
 }
 
@@ -62,7 +71,7 @@ function compareStringsDeterministic(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-function canonicalizeValue(value: unknown): unknown {
+export function canonicalizeValue(value: unknown): unknown {
   if (value === null || value === undefined) return null;
   if (typeof value === 'boolean' || typeof value === 'number' || typeof value === 'string') {
     return value;
@@ -82,6 +91,38 @@ function canonicalizeValue(value: unknown): unknown {
     return out;
   }
   return String(value);
+}
+
+const VERBOSE_TOOL_TOKEN_THRESHOLD = 500;
+
+/**
+ * Estimates the LLM context-window token footprint of an MCP `tools/list` payload
+ * and identifies tools whose serialized description + inputSchema exceeds 500 tokens.
+ */
+export function estimateToolsTokenCost(tools: readonly RawMcpToolInput[]): ToolsTokenCostEstimate {
+  const normalized = Array.isArray(tools) ? tools : [];
+  const totalChars = JSON.stringify(normalized).length;
+  const estimatedTokens = Math.ceil(totalChars / 4);
+  const verboseTools: string[] = [];
+
+  for (const tool of normalized) {
+    if (!tool || typeof tool.name !== 'string') continue;
+    const perToolChars = JSON.stringify({
+      description: typeof tool.description === 'string' ? tool.description : '',
+      inputSchema: tool.inputSchema ?? null,
+    }).length;
+    const perToolTokens = Math.ceil(perToolChars / 4);
+    if (perToolTokens > VERBOSE_TOOL_TOKEN_THRESHOLD) {
+      verboseTools.push(tool.name);
+    }
+  }
+
+  return {
+    totalChars,
+    estimatedTokens,
+    toolCount: normalized.length,
+    verboseTools,
+  };
 }
 
 /**
@@ -127,11 +168,22 @@ export function canonicalizeToolsManifest(tools: RawMcpToolInput[]): CanonicalTo
     JSON.stringify(canonicalTools.map((t) => ({ name: t.name, sha256: t.sha256 }))),
   );
 
+  const tokenCost = estimateToolsTokenCost(
+    canonicalTools.map((t) => ({
+      name: t.name,
+      description: t.description,
+      inputSchema: t.inputSchema,
+      ...(t.annotations !== null ? { annotations: t.annotations } : {}),
+    })),
+  );
+
   return {
     schemaVersion: 1,
     algorithm: 'sha256',
     manifestSha256,
     toolCount: canonicalTools.length,
+    estimatedTokens: tokenCost.estimatedTokens,
+    verboseTools: tokenCost.verboseTools,
     tools: canonicalTools,
   };
 }
