@@ -160,12 +160,13 @@ function formatDisplayLockPath(lockPath: string, cwd: string): string {
   return rel;
 }
 
-async function verifyLockFinding(options: {
+export async function verifyLockFinding(options: {
   cwd: string;
   resolvedDir?: string;
   probeUrl?: string;
   authToken?: string;
   verifyLock: boolean | string;
+  fetchFn?: typeof fetch;
 }): Promise<AuditFinding> {
   const lockPath =
     typeof options.verifyLock === 'string'
@@ -220,7 +221,9 @@ async function verifyLockFinding(options: {
   let actualManifest: CanonicalToolsManifest;
   try {
     if (options.probeUrl) {
-      actualManifest = await fetchLiveToolsForLock(options.probeUrl, options.authToken);
+      actualManifest = await fetchLiveToolsForLock(options.probeUrl, options.authToken, {
+        ...(options.fetchFn ? { fetchFn: options.fetchFn } : {}),
+      });
     } else {
       const files = collectProjectFiles(options.resolvedDir ?? options.cwd);
       actualManifest = extractLocalToolsFromFiles(files);
