@@ -698,15 +698,18 @@ server.registerTool(
     );
   });
 
-  it('exposes lock and inventory in CLI --help and reports version 0.7.0', () => {
+  it('exposes lock and inventory in CLI --help and matches package.json version', () => {
     const helpRes = spawnSync(process.execPath, [BIN_PATH, '--help'], { encoding: 'utf8' });
     assert.equal(helpRes.status, 0);
     assert.match(helpRes.stdout, /shipmcp lock/);
     assert.match(helpRes.stdout, /shipmcp inventory/);
     assert.match(helpRes.stdout, /--verify-lock/);
 
+    const pkg = JSON.parse(
+      fs.readFileSync(path.resolve(import.meta.dirname, '..', 'package.json'), 'utf8'),
+    ) as { version: string };
     const verRes = spawnSync(process.execPath, [BIN_PATH, '--version'], { encoding: 'utf8' });
     assert.equal(verRes.status, 0);
-    assert.equal(verRes.stdout.trim(), '0.7.0');
+    assert.equal(verRes.stdout.trim(), pkg.version);
   });
 });

@@ -3,7 +3,7 @@
   "name": "io.github.iiotedge/shipmcp-cli",
   "title": "ShipMCP Security & Config MCP Server",
   "description": "Read-only MCP server for auditing MCP repos (16 OWASP/CWE checks + SARIF), probing live endpoints, verifying lockfile drift, and generating client configs.",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "websiteUrl": "https://shipmcp.org",
   "repository": {
     "url": "https://github.com/iiotedge/shipmcp-cli",
@@ -14,7 +14,7 @@
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "shipmcp-cli",
-      "version": "0.7.0",
+      "version": "0.7.1",
       "transport": {
         "type": "stdio"
       },
