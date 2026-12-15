@@ -1,7 +1,7 @@
 {
   "name": "shipmcp-cli",
   "mcpName": "io.github.iiotedge/shipmcp-cli",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "Audit MCP servers for production readiness, generate multi-client configs, and scaffold hardened MCP servers.",
   "license": "MIT",
   "homepage": "https://shipmcp.org",
